@@ -7,7 +7,7 @@ import { toPlainChatText,comparableChatText,matchesOutgoingText } from './chat-t
 import {createHash} from 'node:crypto';
 import {bindScanIdentity} from './chat-identity.mjs';
 import {inspectInbox} from './inbox.mjs';
-import {prepareQuote,inspectQuoteDraft,inspectQuoteSchema,inspectNativeMentionDraft,clickQuoteAction,allowComposerDraft,focusComposerEnd} from './quote-reply.mjs';
+import {prepareQuote,inspectQuoteDraft,inspectQuoteSchema,inspectNativeMentionDraft,clickQuoteAction,allowComposerDraft,focusComposerEnd,markQuoteAction,inspectQuoteMenuDiagnostic} from './quote-reply.mjs';
 
 // Executed inside the dedicated, locally logged-in browser. No cookies or tokens leave it.
 // Share-card extraction follows the publicly documented React message shape used by
@@ -194,8 +194,11 @@ export function captureMessageMenu(){
   scope.__douyinBridgeVisibleBefore=new WeakSet([...document.querySelectorAll('body *')].filter(e=>e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden'));
   // Keep the browser's own context menu from covering Douyin's reaction menu.
   // Do not stop propagation: the platform still handles its native web menu.
-  const listener=e=>{if(e.target?.closest('[data-bridge-message-id]'))e.preventDefault();queueMicrotask(()=>{scope.__douyinBridgeContextEvent={type:e.type,button:e.button,trusted:e.isTrusted,prevented:e.defaultPrevented,targetClass:String(e.target?.className).slice(0,120)};});};
-  scope.__douyinBridgeContextListener=listener;scope.__douyinBridgeContextEvent=null;document.addEventListener('contextmenu',listener,{once:true,capture:true});
+  const listener=e=>{scope.setTimeout(()=>{scope.__douyinBridgeContextEvent={type:e.type,button:e.button,trusted:e.isTrusted,prevented:e.defaultPrevented,targetClass:String(e.target?.className).slice(0,120)};},0);};
+  // React's native message handler must see the uncancelled event first. Some
+  // editor versions skip their own popup when a capture listener cancels it.
+  const suppress=e=>{if(e.target?.closest('[data-bridge-message-id]'))e.preventDefault();};
+  scope.__douyinBridgeContextListener=listener;scope.__douyinBridgeMenuSuppressor=suppress;scope.__douyinBridgeContextEvent=null;document.addEventListener('contextmenu',listener,{once:true,capture:true});scope.addEventListener('contextmenu',suppress,{once:true});
 }
 export function inspectReactionChoices(token) {
   const scope=this?.document?this:globalThis,document=scope.document,getComputedStyle=scope.getComputedStyle.bind(scope);
@@ -405,10 +408,23 @@ export class DouyinAdapter {
   }
   async inbox(){if(!this.chatFrame)return {entries:[],rows:0};return browserRead(this.chatFrame.evaluate(inspectInbox));}
   async quoteSchema(){return this.chatFrame?{...await this.chatFrame.evaluate(inspectQuoteSchema),nativeDraft:await this.chatFrame.evaluate(inspectNativeMentionDraft)}:null;}
+  async clearDraft(owner,draft){
+    checkWork();if(!matchesPeer((await this.scan()).peer,owner))throw new Error('会话已变化，保留草稿');
+    const surface=this.chatFrame||this.page,editor=surface.locator('[contenteditable="true"],textarea').nth(draft.index),snapshot={index:draft.index,expected:draft.text,validateOnly:true};
+    await surface.evaluate(clearOwnedComposer,snapshot);await editor.press('Control+A');checkWork();
+    await surface.evaluate(clearOwnedComposer,snapshot);await editor.press('Backspace');
+    if((await browserRead(surface.evaluate(inspectComposers)))[0]?.text)throw Object.assign(new Error('原生输入框未能清空自动草稿，已暂停此回复'),{code:'OWNED_DRAFT_CLEAR_FAILED',notSubmitted:true});
+  }
+  async repairDraft(owner,{saved,expectedHash,beforeClear}){
+    if(this.sending)throw new Error('正在发送，请稍后再核对草稿');
+    if(!matchesPeer((await this.scan()).peer,owner))throw new Error('会话已变化，保留草稿');
+    const surface=this.chatFrame||this.page,draft=(await browserRead(surface.evaluate(inspectComposers)))[0];
+    return repairReviewedDraft({draft,saved,expectedHash,quote:()=>browserRead(surface.evaluate(inspectQuoteDraft)),beforeClear,clear:d=>this.clearDraft(owner,d)});
+  }
   async send(owner,text,{plainText=false,replyToMessageId='',replyToSenderUid=''}={}) {
     checkWork();
     if(this.sending)throw new Error('正在发送上一条回复');
-    this.sending=true;let submitted=false,composed=false,initialEmpty=false,expectedDraft='',editor,surface,body;
+    this.sending=true;let submitted=false,composed=false,initialEmpty=false,expectedDraft='',editor,surface,body,quoteMenuSurfaces=[];
     try {
       let scan=await this.scan();
       if(!matchesPeer(scan.peer,owner))throw new Error('请先在浏览器选回绑定的用户会话');
@@ -417,23 +433,42 @@ export class DouyinAdapter {
       let composer=(await browserRead(surface.evaluate(inspectComposers)))[0];
       if(!composer)throw new Error('未找到私信输入框，抖音页面可能已改版');
       const delivery=operationContext.getStore()?.delivery;
-      if(await recoverOwnedDraft({draft:composer,saved:delivery?.previousDraft,body,quoteId:replyToMessageId,quote:()=>browserRead(surface.evaluate(inspectQuoteDraft)),clear:async draft=>{
-        checkWork();if(!matchesPeer((await this.scan()).peer,owner))throw new Error('会话变化，未清理草稿');
-        await surface.evaluate(clearOwnedComposer,{index:draft.index,expected:draft.text});
-      }})){delivery.draftRecoveries=(delivery.previousDraft.recoveries||0)+1;composer=(await browserRead(surface.evaluate(inspectComposers)))[0];}
+      if(await recoverOwnedDraft({draft:composer,saved:delivery?.previousDraft,body,quoteId:replyToMessageId,quote:()=>browserRead(surface.evaluate(inspectQuoteDraft)),clear:draft=>this.clearDraft(owner,draft)})){delivery.draftRecoveries=(delivery.previousDraft.recoveries||0)+1;composer=(await browserRead(surface.evaluate(inspectComposers)))[0];}
       initialEmpty=!composer.text;
       editor=surface.locator('[contenteditable="true"],textarea').nth(composer.index);
       const replyToSender=replyToSenderUid||scan.messages.find(m=>m.id===replyToMessageId)?.sender||'';
       if(!await allowComposerDraft(fn=>browserRead(surface.evaluate(fn)),composer.text,replyToMessageId,replyToSender))throw new Error('私信输入框有未发送的草稿，请先处理草稿');
-      if(replyToMessageId)await prepareQuote({evaluate:(fn,arg)=>surface.evaluate(fn,arg),wait:ms=>new Promise(r=>setTimeout(r,ms)),verify:async()=>{checkWork();if(!matchesPeer((await this.scan()).peer,owner))throw new Error('会话已切换，停止准备引用');},openMenu:async()=>{await surface.evaluate(captureMessageMenu);await surface.locator('[data-bridge-quote-source="true"]').last().click({button:'right',timeout:3000});},choose:async token=>{checkWork();await surface.evaluate(clickQuoteAction,token);},diagnostic:v=>{this.lastQuoteDiagnostic=v;}},replyToMessageId);
+      if(replyToMessageId){
+        quoteMenuSurfaces=[surface.mainFrame?surface.mainFrame():surface];for(const frame of this.page.frames())if(!quoteMenuSurfaces.includes(frame)&&/^https:\/\/(?:[a-z\d-]+\.)?douyin\.com\//i.test(frame.url())&&await foregroundFrame(frame))quoteMenuSurfaces.push(frame);
+        let menuSurface=surface;
+        await prepareQuote({evaluate:async(fn,arg)=>{
+          if(fn===markQuoteAction){const found=await Promise.all(quoteMenuSurfaces.map(async frame=>({frame,count:await browserRead(frame.evaluate(fn,arg))}))),count=found.reduce((n,item)=>n+item.count,0);if(count===1)menuSurface=found.find(item=>item.count===1).frame;return count;}
+          if(fn===inspectQuoteMenuDiagnostic)return {frames:await Promise.all(quoteMenuSurfaces.map(async(frame,index)=>({index,...await browserRead(frame.evaluate(fn))})))};
+          return surface.evaluate(fn,arg);
+        },wait:ms=>new Promise(r=>setTimeout(r,ms)),verify:async()=>{checkWork();if(!matchesPeer((await this.scan()).peer,owner))throw new Error('会话已切换，停止准备引用');},openMenu:async()=>{
+          await this.page.keyboard.press('Escape');await Promise.all(quoteMenuSurfaces.map(frame=>frame.evaluate(captureMessageMenu)));await surface.locator('[data-bridge-quote-source="true"]').last().click({button:'right',timeout:3000});
+        },choose:async token=>{checkWork();await menuSurface.evaluate(clickQuoteAction,token);},diagnostic:v=>{this.lastQuoteDiagnostic=v;}},replyToMessageId);
+      }
       body=plainText?String(text).trim():toPlainChatText(text);
       const prefix=(await browserRead(surface.evaluate(inspectComposers)))[0]?.text||'';
       if(!await allowComposerDraft(fn=>browserRead(surface.evaluate(fn)),prefix,replyToMessageId,replyToSender))throw new Error('引用后出现了其他草稿，未填写回复');
       const expectedBody=prefix?prefix+' '+body:body;
       expectedDraft=expectedBody;
       delivery?.recordDraft?.({text:expectedBody,body,quoteId:replyToMessageId,state:'planned'});
-      checkWork();await surface.evaluate(focusComposerEnd,{index:composer.index,expected:prefix});checkWork();await this.page.keyboard.insertText(prefix?' '+body:body);composed=true;
-      delivery?.recordDraft?.({text:expectedBody,body,quoteId:replyToMessageId,state:'prepared'});
+      checkWork();await editor.click({timeout:3000});await editor.press('End');
+      await surface.evaluate(focusComposerEnd,{index:composer.index,expected:prefix});
+      // Editor Kit keeps its own selection. A DOM Range alone can leave that
+      // selection before the native mention and insert the reply in front of it.
+      await new Promise(r=>setTimeout(r,80));checkWork();
+      if((await browserRead(surface.evaluate(inspectComposers)))[0]?.text!==prefix)throw new Error('填写前草稿已变化，未写入回复');
+      await this.page.keyboard.insertText(prefix?' '+body:body);composed=true;
+      const prepared=(await browserRead(surface.evaluate(inspectComposers)))[0]?.text;
+      if(prepared===undefined)throw new Error('填写后无法读取输入框，保留草稿待核实');
+      expectedDraft=prepared;
+      // Persist what our write actually left, including a failed native editor
+      // transformation. Persisting only the intended text makes it unrecoverable.
+      delivery?.recordDraft?.({text:prepared,expectedText:expectedBody,body,quoteId:replyToMessageId,state:'prepared'});
+      if(comparableChatText(prepared)!==comparableChatText(expectedBody))throw Object.assign(new Error('回复草稿发生变化，未发送；将核验本轮自动草稿后恢复'),{code:'OWNED_DRAFT_CHANGED',notSubmitted:true,retryAfter:15000});
       scan=await this.scan();
       if(!matchesPeer(scan.peer,owner))throw new Error('会话已切换，已取消发送，请检查未发送的草稿');
       if(replyToMessageId){const quote=await browserRead(surface.evaluate(inspectQuoteDraft));if(quote.ids.length!==1||quote.ids[0]!==replyToMessageId)throw new Error('引用草稿已变化，已取消发送');}
@@ -441,7 +476,7 @@ export class DouyinAdapter {
       const before=new Set(scan.messages.map(m=>m.id));
       checkWork();delivery?.markSubmitted?.();if(delivery)delivery.submitted=true;
       submitted=true;
-      await this.page.keyboard.press('Enter');
+      await editor.press('Enter');
       for(let i=0;i<15;i++) {
         await new Promise(r=>setTimeout(r,400));checkWork();const after=await this.scan();
         if(!matchesPeer(after.peer,owner))throw new UncertainDelivery('发送后会话发生变化，请在抖音确认是否已收到');
@@ -450,7 +485,7 @@ export class DouyinAdapter {
         if(matches.length>1)throw new UncertainDelivery('检测到多条相同回复，无法确认本次发送的消息；不会自动重发');
       }
       throw new UncertainDelivery('已按下发送，但未能确认回执；不会自动重复发送');
-    } catch(e){if(submitted)e.uncertain=true;else if(composed&&initialEmpty&&workSignal()?.aborted&&editor&&surface&&body){try{await operationContext.run(undefined,async()=>{const scan=await this.scan(),draft=(await browserRead(surface.evaluate(inspectComposers)))[0];if(matchesPeer(scan.peer,owner)&&draft?.text===expectedDraft)await editor.fill('',{timeout:1500});});}catch{}}throw e;} finally {if(replyToMessageId&&surface)await browserRead(surface.evaluate(()=>{document.removeEventListener('contextmenu',globalThis.__douyinBridgeContextListener,true);delete globalThis.__douyinBridgeContextListener;document.querySelectorAll('[data-bridge-quote-source],[data-bridge-quote-action]').forEach(e=>{e.removeAttribute('data-bridge-quote-source');e.removeAttribute('data-bridge-quote-action');});})).catch(()=>{});this.sending=false;}
+    } catch(e){if(submitted)e.uncertain=true;else if(composed&&initialEmpty&&workSignal()?.aborted&&editor&&surface&&body){try{await operationContext.run(undefined,async()=>{const scan=await this.scan(),draft=(await browserRead(surface.evaluate(inspectComposers)))[0];if(matchesPeer(scan.peer,owner)&&draft?.text===expectedDraft)await editor.fill('',{timeout:1500});});}catch{}}throw e;} finally {if(replyToMessageId&&surface)await Promise.all((quoteMenuSurfaces.length?quoteMenuSurfaces:[surface]).map(frame=>browserRead(frame.evaluate(()=>{document.removeEventListener('contextmenu',globalThis.__douyinBridgeContextListener,true);delete globalThis.__douyinBridgeContextListener;globalThis.removeEventListener('contextmenu',globalThis.__douyinBridgeMenuSuppressor);delete globalThis.__douyinBridgeMenuSuppressor;document.querySelectorAll('[data-bridge-quote-source],[data-bridge-quote-action]').forEach(e=>{e.removeAttribute('data-bridge-quote-source');e.removeAttribute('data-bridge-quote-action');});})).catch(()=>{})));this.sending=false;}
   }
   async react(owner,messageId,{probeOnly=false,verifyOnly=false,emojis=['👌','👀','👍']}={}) {
     checkWork();
@@ -555,7 +590,7 @@ export class DouyinAdapter {
     finally{if(surface){await this.page.keyboard.press('Escape').catch(()=>{});await Promise.all(menuSurfaces.map(f=>f.evaluate(()=>{
       document.removeEventListener('contextmenu',globalThis.__douyinBridgeContextListener,true);
       const scroll=globalThis.__douyinBridgeReactionScroller;if(scroll?.isConnected)scroll.scrollTop=scroll.scrollHeight;
-      delete globalThis.__douyinBridgeReactionScroller;delete globalThis.__douyinBridgeVisibleBefore;delete globalThis.__douyinBridgeContextListener;delete globalThis.__douyinBridgeContextEvent;
+      delete globalThis.__douyinBridgeReactionScroller;delete globalThis.__douyinBridgeVisibleBefore;delete globalThis.__douyinBridgeContextListener;globalThis.removeEventListener('contextmenu',globalThis.__douyinBridgeMenuSuppressor);delete globalThis.__douyinBridgeMenuSuppressor;delete globalThis.__douyinBridgeContextEvent;
     }).catch(()=>{})));}this.sending=false;}
   }
   async acknowledge(owner,payload,text){
@@ -701,4 +736,4 @@ exit 1
 }
 export class UncertainDelivery extends Error {constructor(message){super(message);this.uncertain=true;}}
 import {operationContext,checkWork,workSignal,raceWork,browserRead} from './execution.mjs';
-import {recoverOwnedDraft,clearOwnedComposer} from './owned-draft.mjs';
+import {recoverOwnedDraft,clearOwnedComposer,repairReviewedDraft} from './owned-draft.mjs';

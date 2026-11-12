@@ -44,7 +44,8 @@ test('重复打开平台菜单仍能识别三个表情，并阻止浏览器菜�
     const page=await browser.newPage();await page.setContent('<div data-bridge-message-id="9000000000001" style="padding:30px">原消息</div><div class="MessageOperatePopBodywrapper" style="width:300px"><img alt="[OK]" src="data:," width="30" height="30"><img alt="[奋斗]" src="data:," width="30" height="30"><img alt="[撒花]" src="data:," width="30" height="30"></div>');
     await page.evaluate(()=>document.querySelector('[data-bridge-message-id]').addEventListener('contextmenu',e=>{window.platformHandled=true;window.browserMenuPrevented=e.defaultPrevented;}));
     await page.evaluate(captureMessageMenu);await page.locator('[data-bridge-message-id]').click({button:'right'});
-    assert.equal(await page.evaluate(()=>window.platformHandled),true);assert.equal(await page.evaluate(()=>window.browserMenuPrevented),true);
+    assert.equal(await page.evaluate(()=>window.platformHandled),true);assert.equal(await page.evaluate(()=>window.browserMenuPrevented),false);
+    await page.waitForFunction(()=>globalThis.__douyinBridgeContextEvent);assert.equal(await page.evaluate(()=>globalThis.__douyinBridgeContextEvent.prevented),true);
     assert.deepEqual((await page.evaluate(inspectReactionChoices,'existing')).choices.map(c=>c.emoji),['👌','[奋斗]','🎉']);
   }finally{await browser.close();}
 });

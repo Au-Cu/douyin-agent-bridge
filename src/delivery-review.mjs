@@ -27,6 +27,24 @@ export class DeliveryReview{
   }
   cancellable(row){return ['pending','held','sending','uncertain'].includes(row.status);}
   retryable(row){return ['pending','held','sending','uncertain'].includes(row.status)||row.status==='superseded'&&data(row).deliveryReview?.resolution==='abandoned';}
+  async repairDraft(id,{confirmed=false,draftHash=''}={}){
+    if(typeof confirmed!=='boolean')throw new Error('请明确确认草稿修复');
+    if(confirmed&&(!/^[a-f0-9]{64}$/.test(draftHash)))throw new Error('请先核对当前草稿');
+    if(this.busy.has(id))throw new Error('这条回复正在核实');this.busy.add(id);
+    try{
+      const row=this.db.prepare('SELECT * FROM outbox WHERE id=?').get(String(id)),p=row&&data(row),target=row&&this.target(row);
+      const guard=()=>{
+        const now=this.db.prepare('SELECT * FROM outbox WHERE id=?').get(String(id)),payload=now&&data(now),nextTarget=now&&this.target(now);
+        if(!now||now.kind!=='text'||!['pending','held'].includes(now.status)||payload.composerDraft?.state!=='prepared'||payload.deliveryAttempt?.submitted||!nextTarget||!matchesPeer(nextTarget,target)||this.isInactive(now)||this.engine.activeDelivery?.id===id||payload.deliveryControl?.uncertain||payload.cancelledDeliveryEvidence?.uncertain||JSON.stringify(payload.composerDraft)!==JSON.stringify(p?.composerDraft))throw new Error('只允许修复已确认尚未提交的原自动草稿；发送不明或已变化的记录继续保留');
+        if(payload.contextReset||nextTarget.deliveryPaused||payload.recipientVisibility?.state==='reported_invisible'||this.store.isArchived('task',payload.operationId)||this.engine.interrupts.record(payload.operationId))throw new Error('原回复已暂停、归档或停止，保留草稿');
+      };
+      guard();if(!target)throw new Error('请登录原账号再修复草稿');
+      const result=await this.adapter.repairDraft(target,{saved:p.composerDraft,expectedHash:confirmed?draftHash:'',beforeClear:async(text,hash)=>{
+        guard();this.store.mergeOutboxPayload(id,{composerDraft:{...p.composerDraft,text,expectedText:p.composerDraft.expectedText||p.composerDraft.text,recoveries:0,manualRecovery:{at:Date.now(),hash,previousText:p.composerDraft.text}}});
+      }});
+      if(result.cleared)this.store.delivery(id,'pending','已按用户核对清理旧自动草稿，等待重新准备');return result;
+    }finally{this.busy.delete(id);}
+  }
   controls(kind,id){
     let rows;try{rows=this.replyRows(kind,id);}catch{return {canCancel:false,canResend:false,waiting:0,cancelled:0};}
     return {canCancel:rows.some(row=>this.cancellable(row)),canResend:rows.some(row=>this.retryable(row)),waiting:rows.filter(row=>this.cancellable(row)).length,cancelled:rows.filter(row=>row.status==='superseded'&&data(row).deliveryReview?.resolution==='abandoned').length};

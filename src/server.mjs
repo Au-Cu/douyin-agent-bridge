@@ -360,6 +360,7 @@ const server=http.createServer(async(req,res)=>{
         return json(res,deliveryReview.cancelReplies(body.kind,String(body.id||'')));
       }
       if(path==='/api/outbox/resend-replies')return json(res,await deliveryReview.resendReplies(body.kind,String(body.id||''),body));
+      if(path==='/api/outbox/repair-draft')return json(res,await deliveryReview.repairDraft(String(body.id||''),body));
       if(path==='/api/outbox/reconcile-batch')return json(res,{batch:deliveryReview.startBatch(body)});
       if(path==='/api/outbox/resolve'){
         return json(res,deliveryReview.resolve(body.id,body.status,{confirmed:body.confirmed}));

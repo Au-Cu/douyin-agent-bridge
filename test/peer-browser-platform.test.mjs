@@ -26,5 +26,15 @@ for(const platform of ['edge-adapter','safari-adapter'])test(platform+': concurr
     assert.equal((await page.evaluate(()=>window.actions)).filter(a=>a.startsWith('send:')).length,2);
     await page.locator('[contenteditable=true]').fill('用户自己的草稿');
     await assert.rejects(operationContext.run({delivery},()=>native.send(b,body,{plainText:true})),/草稿/);assert.equal(await page.locator('[contenteditable=true]').innerText(),'用户自己的草稿');
+    await page.locator('[contenteditable=true]').fill('');
+    await page.evaluate(()=>document.querySelector('[contenteditable=true]').addEventListener('input',e=>{e.currentTarget.textContent=e.currentTarget.textContent.slice(0,-1);},{once:true}));
+    const captured=[],failed={recordDraft:value=>captured.push({...value,created:Date.now()}),markSubmitted:()=>{failed.submitted=true;}};
+    await assert.rejects(operationContext.run({delivery:failed},()=>native.send(b,'校验实际写入的草稿',{plainText:true})),e=>e.code==='OWNED_DRAFT_CHANGED'&&e.notSubmitted===true&&e.retryAfter===15000);
+    const prepared=captured.find(d=>d.state==='prepared');assert.ok(prepared);assert.equal(prepared.text,'校验实际写入的草');assert.equal(prepared.expectedText,'校验实际写入的草稿');assert.equal(failed.submitted,undefined);
+    failed.previousDraft={...prepared,created:Date.now()-20000};
+    await page.locator('[contenteditable=true]').fill('人工修改后必须保留');await assert.rejects(operationContext.run({delivery:failed},()=>native.send(b,'校验实际写入的草稿',{plainText:true})),/草稿/);assert.equal(await page.locator('[contenteditable=true]').innerText(),'人工修改后必须保留');
+    await page.locator('[contenteditable=true]').fill(prepared.text);assert.ok((await operationContext.run({delivery:failed},()=>native.send(b,'校验实际写入的草稿',{plainText:true}))).messageId);assert.equal(failed.draftRecoveries,1);assert.equal(failed.submitted,true);
+    await page.locator('[contenteditable=true]').fill('旧版留下的自动草稿');const saved={state:'prepared',quoteId:''},preview=await bridge.repairDraft(b,{saved});assert.equal(preview.needsConfirmation,true);assert.equal(await page.locator('[contenteditable=true]').innerText(),'旧版留下的自动草稿');
+    let approval=false;assert.equal((await bridge.repairDraft(b,{saved,expectedHash:preview.draftHash,beforeClear:async()=>{approval=true;}})).cleared,true);assert.equal(approval,true);assert.equal((await page.locator('[contenteditable=true]').innerText()).trim(),'');
   }finally{await browser.close();}
 });

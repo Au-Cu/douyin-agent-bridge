@@ -155,3 +155,19 @@ test('ordinary group reply controls preserve quote pointers, enforce account/pau
 test('exhausted draft recovery stays visibly paused and cannot archive or mark a task complete',async()=>{
   const h=await setup();try{const [id]=h.e.reply('保留结果',{operationId:h.m.id});h.e.progress.finish(h.m.id);h.s.delivery(id,'held','自动草稿已恢复两次');h.e.progress.sync(h.m.id);assert.notEqual(h.e.progress.get(h.m.id).status,'done');assert.equal(h.s.isArchived('task',h.m.id),false);assert.match(h.e.progress.status(h.m.id),/发送已暂停/);}finally{h.s.close();}
 });
+test('known pre-submit draft recovery uses its fifteen-second bound even after older generic failures',async()=>{
+  for(const [code,retryAfter] of [['OWNED_DRAFT_CHANGED',15000],['OWNED_DRAFT_WAIT',5000]]){const h=await setup();try{
+    h.s.db.exec("UPDATE outbox SET status='unavailable'");h.s.saveConfig({enabled:true});const [id]=h.e.reply('恢复原草稿',{operationId:h.m.id});h.s.mergeOutboxPayload(id,{deliveryRetry:{failures:6}});
+    h.adapter.send=async()=>{throw Object.assign(new Error('fixture pre-submit draft'),{code,retryAfter,notSubmitted:true});};await h.e.deliver();const row=h.s.db.prepare('SELECT status,next_attempt,payload FROM outbox WHERE id=?').get(id);
+    assert.equal(row.status,'pending');assert.ok(row.next_attempt-Date.now()<=retryAfter&&row.next_attempt-Date.now()>retryAfter-2000);assert.equal(JSON.parse(row.payload).deliveryAttempt.submitted,false);
+  }finally{h.s.close();}}
+});
+test('legacy repair rejects uncertain sends and only requeues the reviewed original row without sending',async()=>{
+  const h=await setup();try{
+    const [id]=h.e.reply('旧自动草稿',{operationId:h.m.id}),saved={text:'@成员 旧自动草稿',body:'旧自动草稿',state:'prepared',quoteId:'123456',created:1,recoveries:0};h.s.mergeOutboxPayload(id,{composerDraft:saved,deliveryAttempt:{submitted:false}});
+    let inspected=0;h.adapter.repairDraft=async(_peer,options)=>{inspected++;if(!options.expectedHash)return {needsConfirmation:true,draftHash:'a'.repeat(64)};await options.beforeClear(' 旧自动草稿@成员','a'.repeat(64));return {cleared:true};};
+    assert.equal((await h.r.repairDraft(id)).needsConfirmation,true);assert.equal(JSON.parse(h.s.db.prepare('SELECT payload FROM outbox WHERE id=?').get(id).payload).composerDraft.text,saved.text);
+    assert.equal((await h.r.repairDraft(id,{confirmed:true,draftHash:'a'.repeat(64)})).cleared,true);const row=h.s.db.prepare('SELECT status,payload FROM outbox WHERE id=?').get(id);assert.equal(row.status,'pending');assert.equal(JSON.parse(row.payload).composerDraft.text,' 旧自动草稿@成员');assert.ok(JSON.parse(row.payload).composerDraft.manualRecovery.at);
+    h.s.delivery(id,'uncertain');await assert.rejects(h.r.repairDraft(id,{confirmed:true,draftHash:'a'.repeat(64)}),/尚未提交/);assert.equal(inspected,2);
+  }finally{h.s.close();}
+});

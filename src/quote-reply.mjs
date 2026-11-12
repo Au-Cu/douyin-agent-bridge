@@ -32,7 +32,14 @@ export async function allowComposerDraft(evaluate,text,messageId,sender){
 export function focusComposerEnd({index,expected}){
   const scope=this?.document?this:globalThis,document=scope.document,e=document.querySelectorAll('[contenteditable="true"],textarea')[index];if(!e)throw new Error('输入框已变化');
   const clone=e.cloneNode(true);clone.querySelectorAll('[data-slate-placeholder],[data-placeholder],[class*="placeholder" i]').forEach(n=>n.remove());clone.querySelectorAll('br').forEach(n=>n.replaceWith('\n'));clone.querySelectorAll('div,p').forEach(n=>{n.prepend('\n');n.append('\n');});const text=String(e.tagName==='TEXTAREA'?e.value:clone.textContent||'').replace(/[\u200B-\u200D\u2060\uFEFF]/g,'').trim();if(text!==expected)throw new Error('草稿已变化，未填写回复');
-  e.focus();if(e.tagName==='TEXTAREA')e.setSelectionRange(e.value.length,e.value.length);else{const range=document.createRange();range.selectNodeContents(e);range.collapse(false);const selection=scope.getSelection();selection.removeAllRanges();selection.addRange(range);}return true;
+  e.focus();if(e.tagName==='TEXTAREA')e.setSelectionRange(e.value.length,e.value.length);else{
+    // Editor Kit maps selections through editable leaf text. A root-level
+    // boundary after the last block is not a valid native editor position.
+    const walker=document.createTreeWalker(e,4);let node,last;
+    while(node=walker.nextNode())if(!node.parentElement.closest('[contenteditable="false"],[data-slate-placeholder],[data-placeholder],[data-zero-space]'))last=node;
+    const range=document.createRange();if(last){range.setStart(last,last.data.length);range.collapse(true);}else{range.selectNodeContents(e);range.collapse(false);}
+    const selection=scope.getSelection();selection.removeAllRanges();selection.addRange(range);document.dispatchEvent(new scope.Event('selectionchange'));
+  }return true;
 }
 
 export function inspectQuoteDraft(){
@@ -63,8 +70,10 @@ export function markQuoteAction(token){
   const fresh=before?[...document.querySelectorAll('body *')].filter(e=>!before.has(e)&&visible(e)&&['回复','复制','分享','转发','多选','删除','撤回'].filter(k=>(e.innerText||'').includes(k)).length>=2):[];
   const roots=[...document.querySelectorAll('[role="menu"],[class*="MessageOperatePopBody"],[class*="contextmenu" i],[class*="popover" i]'),...fresh].filter(visible),matches=[];
   for(const root of roots)for(const e of [root,...root.querySelectorAll('button,[role="button"],span,div')])if(visible(e)&&(e.innerText||'').trim()==='回复'&&![...e.children].some(c=>(c.innerText||'').trim()==='回复')){const target=e.closest('button,[role="button"]')||e;if(!matches.includes(target))matches.push(target);}
+  scope.__douyinBridgeQuoteMenuDiagnostic={contextEvent:scope.__douyinBridgeContextEvent||null,menus:roots.slice(0,8).map(root=>({className:String(root.className).slice(0,120),actions:[...root.querySelectorAll('button,[role="button"],span,div')].filter(e=>visible(e)&&!e.children.length).map(e=>(e.innerText||'').trim()).filter(t=>t.length<=12&&/^(回复|引用|复制|转发|分享|删除|撤回|多选|举报)/.test(t)).slice(0,12)}))};
   if(matches.length===1)matches[0].setAttribute('data-bridge-quote-action',token);return matches.length;
 }
+export function inspectQuoteMenuDiagnostic(){return (this?.document?this:globalThis).__douyinBridgeQuoteMenuDiagnostic||null;}
 export function clickQuoteAction(token){
   const scope=this?.document?this:globalThis,document=scope.document,e=document.querySelector('[data-bridge-quote-action="'+token+'"]');
   if(!e||(e.innerText||'').trim()!=='回复')throw new Error('原生回复入口已变化');const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,top=document.elementFromPoint(x,y);
@@ -77,7 +86,7 @@ export async function prepareQuote(io,messageId){
   const existing=await io.evaluate(inspectQuoteDraft);if(existing.ids.length===1&&existing.ids[0]===messageId)return;if(existing.visible||existing.ids.length)throw new Error('输入框已有引用草稿，请先处理后再发送');
   let found=false;for(let i=0;i<12;i++){await io.verify();const located=await io.evaluate(locateQuoteSource,{messageId,scroll:i>0});if(located.found){found=true;break;}if(i>0&&!located.moved)break;await io.wait(250);}
   if(!found)throw new Error('原消息暂不在可读取的历史中，未发送无引用回复');
-  await io.openMenu();const token=String(Date.now());let n=0;for(let i=0;i<12;i++){await io.wait(150);n=await io.evaluate(markQuoteAction,token);io.diagnostic({stage:'menu',matches:n});if(n)break;}if(n!==1)throw new Error('未找到唯一的原生“回复”入口，未发送无引用回复');await io.choose(token);
+  await io.openMenu();const token=String(Date.now());let n=0;for(let i=0;i<12;i++){await io.wait(150);n=await io.evaluate(markQuoteAction,token);io.diagnostic({stage:'menu',matches:n});if(n)break;}if(n!==1){io.diagnostic({stage:'menu',matches:n,...await io.evaluate(inspectQuoteMenuDiagnostic)});throw new Error('未找到唯一的原生“回复”入口，未发送无引用回复');}await io.choose(token);
   for(let i=0;i<8;i++){await io.wait(150);const draft=await io.evaluate(inspectQuoteDraft);io.diagnostic(draft);if(draft.ids.length===1&&draft.ids[0]===messageId)return;}
   throw new Error('未能核验输入框引用的原消息编号，未发送回复');
 }
