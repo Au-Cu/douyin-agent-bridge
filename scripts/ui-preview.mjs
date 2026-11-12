@@ -56,7 +56,7 @@ export function createPreviewServer() {
       if (req.headers.host !== '127.0.0.1:' + server.address().port) return json({ error: '无效 Host' }, 403);
       if (req.headers.origin && req.headers.origin !== origin) return json({ error: '来源校验失败' }, 403);
       const url = new URL(req.url, origin), path = url.pathname;
-      if (req.method === 'GET' && ['/','/index.html','/classic.html','/style.css','/classic.css','/app.js','/dom.js','/views.js','/ui-layout.js','/group-settings.js'].includes(path)) {
+      if (req.method === 'GET' && ['/','/index.html','/classic.html','/focus.html','/focus.css','/focus.js','/style.css','/classic.css','/app.js','/dom.js','/views.js','/ui-layout.js','/group-settings.js'].includes(path)) {
         const name = path === '/' ? 'index.html' : path.slice(1);
         res.writeHead(200, { 'Content-Type': name.endsWith('.html') ? 'text/html; charset=utf-8' : name.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; frame-ancestors 'none'", 'X-Content-Type-Options': 'nosniff' });
         return res.end(await readFile(join(project, 'public', name)));
@@ -69,6 +69,15 @@ export function createPreviewServer() {
         aiChats:{...state.aiChats,messages:state.aiChats.messages.filter(m=>!url.searchParams.has('chat')||m.peer===url.searchParams.get('chat'))},
         work: scoped(state.work, url.searchParams.get('work')).filter(w => !url.searchParams.has('status') || w.status === url.searchParams.get('status')) });
       if (req.method === 'GET' && path === '/api/commands') return json({ text: commandHelp });
+      if (req.method === 'GET' && path === '/api/history/search') {
+        const query=(url.searchParams.get('q')||'').normalize('NFKC').trim().toLowerCase(),number=query.match(/^(需求|任务)?\s*#?\s*(\d+(?:-\d+)?)$/),kind=url.searchParams.get('kind')||'all',scope=url.searchParams.get('scope')||'all',offset=Math.max(0,Number(url.searchParams.get('offset'))||0);
+        const videos=state.knowledge.map(k=>({id:k.id,title:k.title}));
+        const all=[...state.conversations.needs.map(n=>({...n,kind:'need',needId:n.id,videos,tasks:state.work.filter(w=>w.kind!=='control').map(w=>({id:w.id,number:w.number,title:w.title}))})),...state.knowledge.map(k=>({...k,kind:'knowledge',videos:[{id:k.id,title:k.title}],tasks:[]})),...state.work.filter(w=>w.kind!=='control').map(w=>({...w,kind:'task',summary:w.detail,videos,tasks:[{id:w.id,number:w.number,title:w.title}]}))];
+        const items=all.filter(i=>(kind==='all'||i.kind===kind)&&(scope==='all'||(scope==='archived'?i.archived:!i.archived))&&(number?String(i.number)===number[2]&&(!number[1]||i.kind===(number[1]==='需求'?'need':'task')):(i.title+' '+i.summary).toLowerCase().includes(query)));
+        return json({items:items.slice(offset,offset+20),total:items.length,offset,limit:20});
+      }
+      if (req.method === 'GET' && path === '/api/history/replies') return json({title:'演示原记录',rows:[{id:'demo-original',body:'这是独立预览的原回复，用于核对记录入口。',status:'sent'}]});
+      if (req.method === 'GET' && path === '/api/outbox/review') return json({kind:url.searchParams.get('kind'),id:url.searchParams.get('id'),rows:state.work.filter(w=>url.searchParams.get('kind')==='all'||url.searchParams.get('kind')==='need'||w.id===url.searchParams.get('id')).flatMap(w=>w.replies.map(r=>({...r,kind:'text',operationId:w.id,number:w.number,title:w.title,label:'文字回复',body:'独立预览的回复原文',recipientVisibility:r.recipientConfirmed?'confirmed':'unknown',canResend:false})))});
       if (req.method === 'GET' && path === '/api/approvals') return json([]);
       if (req.method === 'GET' && path === '/api/models') return json({ harness: url.searchParams.get('mode') === 'chat' ? state.runtime.harness.chat : state.runtime.harness.active, defaults: { model: 'gpt-6.1-sol', effort: 'high' }, models: ['gpt-6.1-sol','gpt-6-astra','gpt-6.1-terra','gpt-6-luna'].map(model => ({ model, displayName: model.replace('gpt-','GPT-'), supportedReasoningEfforts: ['low','medium','high','max'].map(reasoningEffort => ({ reasoningEffort })), serviceTiers: [{ id: 'priority', name: 'fast' }] })) });
       if (req.method === 'GET' && path === '/api/threads') return json([{ id: 'demo-target', name: '控制台界面优化' }, { id: 'demo-long', name: '非常长的项目名称，用来检查下拉列表不会溢出，所有聊天名称都应该保留开头并可以正常选择。'.repeat(8) }]);

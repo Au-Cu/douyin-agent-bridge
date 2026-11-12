@@ -1,0 +1,67 @@
+/* Third, opt-in layout built on the current console. Original styles stay intact. */
+html[data-layout="focus"] main{padding-top:24px}
+html[data-layout="focus"] .app-header{margin-bottom:16px}
+html[data-layout="focus"] .app-nav{margin-bottom:16px}
+html[data-layout="focus"] .preview-notice{padding:8px 14px;margin-bottom:16px}
+html[data-layout="focus"] #workbenchView>.view-heading{display:none}
+html[data-layout="focus"] .view-heading{padding:18px 0 14px}
+html[data-layout="focus"] .view-heading .eyebrow{display:none}
+html[data-layout="focus"] .view-heading h2{font-size:24px}
+.focus-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px}
+.focus-metrics article{padding:14px 18px;border:1px solid var(--line);background:var(--surface);border-radius:14px;display:grid;gap:3px;min-width:0}
+.focus-metrics span,.focus-label{color:var(--muted);font-size:13px}
+.focus-metrics strong{font-size:28px;line-height:1.2;font-variant-numeric:tabular-nums}
+.focus-metrics small,.focus-metrics a{font-size:12px;color:var(--muted)}
+html[data-layout="focus"] .current-need-panel{margin-bottom:14px;padding:18px 22px;border-left:3px solid var(--accent);border-top:1px solid var(--line)}
+html[data-layout="focus"] .current-need-panel h2{font-size:21px;overflow-wrap:anywhere}
+.focus-step-grid{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
+.focus-step-grid>div{min-width:0}
+.focus-label{display:block;margin-bottom:5px}
+.focus-step-grid strong{font-size:15px;display:block;line-height:1.6}
+.focus-step-grid p{font-size:13px;color:var(--muted);margin:5px 0 0}
+.focus-step-grid .button-row{margin-top:8px}
+.focus-context{margin-top:14px;color:var(--muted);font-size:12px}
+.focus-context summary{cursor:pointer}
+html[data-layout="focus"] .need-heading .eyebrow{margin-bottom:4px}
+html[data-layout="focus"] .focus-step-grid{margin-top:12px;padding-top:12px}
+html[data-layout="focus"] .focus-context{margin-top:8px}
+html[data-layout="focus"] #allDeliveryBatchStatus:empty{display:none}
+html[data-layout="focus"] .work-panel .list-filters{margin:10px 0}
+.focus-connections{border:1px solid var(--line);border-radius:12px;margin:0 0 12px;background:var(--surface)}
+.focus-connections>summary{padding:10px 16px;cursor:pointer;font-size:13px;font-weight:600}
+.focus-connections>summary span{font-weight:400;color:var(--muted);margin-left:12px}
+.focus-connections .status-grid{padding:0 12px;margin:4px 0 12px;gap:8px}
+.focus-connections.needs-setup{border-color:var(--accent)}
+html[data-layout="focus"] .listening-strip{margin-bottom:12px}
+html[data-layout="focus"] .work-grid{grid-template-columns:minmax(0,1.8fr) minmax(300px,1fr)}
+.focus-history h2{font-size:17px;margin-bottom:14px}
+.focus-history label,.focus-library-search>label{font-size:13px;color:var(--muted);display:block;margin-bottom:6px}
+.focus-search-line{display:flex;gap:8px;margin-bottom:10px}
+.focus-search-line input{min-width:0;flex:1;width:100%}
+.focus-search-line button{flex-shrink:0}
+.focus-history .list-filters{gap:8px}
+.focus-history .list-filters label{min-width:0;flex:1}
+.focus-history select{max-width:100%;width:100%}
+.focus-search-result>strong{display:block;margin:6px 0;font-size:15px;overflow-wrap:anywhere}
+.focus-search-result p{font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere}
+.focus-search-result .button-row{gap:6px;margin:8px 0}
+.focus-search-result button{font-size:12px}
+.focus-video-ref{border-top:1px solid var(--line);margin-top:12px;padding-top:10px;font-size:12px;overflow-wrap:anywhere}
+.focus-issue{padding:12px 14px;border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:8px;margin:12px 0}
+.focus-issue p{margin:0 0 8px;font-size:13px;line-height:1.7}
+.focus-issue strong{font-size:14px;line-height:1.6}
+.focus-issue summary,.focus-technical summary{cursor:pointer;font-size:12px;color:var(--muted)}
+.focus-delivery{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:12px 0;margin:8px 0;border-block:1px solid var(--line)}
+.focus-delivery dt{font-size:12px;color:var(--muted);margin-bottom:5px}
+.focus-delivery dd{font-size:13px;margin:0;line-height:1.6;overflow-wrap:anywhere}
+.focus-receipts{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:12px;color:var(--muted)}
+.focus-evidence{font-size:12px;margin:8px 0}
+.focus-technical{margin:12px 0}
+.focus-technical p,.focus-technical pre{font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+.focus-original{padding-block:12px;border-bottom:1px solid var(--line)}
+.focus-original h3{font-size:14px}
+.focus-original pre{white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit;font-size:14px;line-height:1.8}
+.focus-library-search{padding:12px 0;border-bottom:1px solid var(--line)}
+html[data-layout="focus"] pre{max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:1050px){html[data-layout="focus"] .work-grid{grid-template-columns:minmax(0,1fr)}.focus-history{margin-top:0}}
+@media(max-width:650px){.focus-metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.focus-metrics article{padding:12px}.focus-step-grid{grid-template-columns:minmax(0,1fr);gap:16px}html[data-layout="focus"] .current-need-panel{padding:16px}.focus-delivery{grid-template-columns:minmax(0,1fr);gap:12px}.focus-connections>summary span{display:block;margin:4px 0 0}.focus-history .list-filters{flex-wrap:wrap}}

@@ -1,6 +1,8 @@
 import {updateHTML,updateOptions,configureDialog,confirmAction} from './dom.js';
 import {initViews,openSettingsSection,renderVisuals,renderLearning} from './views.js';
 import {initGroupSettings} from './group-settings.js';
+const focus=document.documentElement.dataset.layout==='focus';
+const {initFocus,renderFocus,renderFocusWorkCard,archiveIssue}=focus?await import('./focus.js'):{};
 function normalizeAgentRoute(){
   const hash=location.hash.replace(/^#chats\/agent\/(self|assistant)(?=\/|$)/,'#chats/agent');
   if(hash!==location.hash)history.replaceState(history.state,'',hash);
@@ -163,6 +165,7 @@ function renderReplyControls(kind,id,controls){
     +(controls.cancelled?'<small>已取消 '+controls.cancelled+' 段，原文已保留</small>':'')+'</div>';
 }
 function renderWorkCard(w){
+  if(focus)return renderFocusWorkCard(w,{chatLink,renderVisuals,renderRetries,renderReplyControls,archiveButton});
   const labels={roger:'👌 收到',active:'奋斗 · 运行',done:'🎉 完成'};
   const receipt=w.receipts.map(r=>{const verified=!!r.total&&r.sent===r.total;const text=!r.total?'未生成回执':r.uncertain?'送达需核实':verified?'已送达'+(r.total>1?' '+r.sent+'/'+r.total:''):r.pending?'等待发送':r.abandoned?'已放弃 '+r.abandoned+' 条，不再发送':r.unavailable?'表情暂不可用':'待确认';return `<div data-ui-key="receipt:${r.stage}" class="receipt-state ${r.uncertain||r.unavailable?'error':verified?'verified':''}"><span class="receipt-label">${labels[r.stage]}</span>${escape(text)}</div>`;}).join('');
   const errors=[...new Set(w.receipts.flatMap(r=>r.errors||[]))],results=w.replies.filter(r=>!r.notification),sent=results.filter(r=>r.status==='sent').length,uncertain=w.replies.filter(r=>r.status==='uncertain');
@@ -175,6 +178,7 @@ const statuses={queued:'排队中',blocked:'调度受阻',running:'执行中',do
 statuses.stopping='中断中';
 $('workStatus').add(new Option('中断中','stopping'),$('workStatus').querySelector('[value="sending"]'));
 async function api(path,body,{timeout=0}={}){const options=body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)};if(timeout)options.signal=AbortSignal.timeout(timeout);const r=await fetch('/api/'+path,options).catch(e=>{if(e.name==='TimeoutError')throw new Error('读取抖音聊天超时，请检查专用抖音窗口后重新读取。');throw e;});const data=await r.json();if(!r.ok)throw Object.assign(new Error(data.error||'请求失败'),{code:data.code});return data;}
+if(focus)initFocus(api);
 const noticeBox=$('notice');noticeBox.setAttribute('popover','manual');
 noticeBox.innerHTML='<div class="notice-content"><span id="noticeText"></span><div id="noticeActions" hidden></div></div><button id="closeNotice" aria-label="关闭提示" title="关闭提示">×</button>';
 let lastNotice='',noticeTimer;
@@ -255,7 +259,7 @@ $('reviewAllDeliveries').addEventListener('click',()=>openDeliveryReview('all','
 $('reconcileAllDeliveries').addEventListener('click',()=>startReviewBatch().catch(e=>notice(e.message,true)));
 $('reconcileReviewBatch').addEventListener('click',()=>startReviewBatch(reviewSelection||{}).catch(e=>notice(e.message,true)));
 function renderDeliveryReviewRow(r){
-  const id=escape(r.id),sent=r.status==='sent',queued=['pending','held'].includes(r.status),visibility=r.recipientVisibility==='confirmed'?'用户已确认接收方可见':r.recipientVisibility==='reported_invisible'?'接收方反馈不可见；助手端气泡不能解除此状态':sent?'助手端显示已发出，接收方可见性未确认':r.status==='held'?'暂停保留，未自动补发':'';
+  const id=escape(r.id),sent=r.status==='sent',queued=['pending','held'].includes(r.status),visibility=(r.recipientVisibility==='confirmed'||focus&&r.recipientConfirmed)?'用户已确认接收方可见':r.recipientVisibility==='reported_invisible'?'接收方反馈不可见；助手端气泡不能解除此状态':sent?'助手端显示已发出，接收方可见性未确认':r.status==='held'?'暂停保留，未自动补发':'';
   const actions=r.status==='sending'?'<span>正在发送，等待本次结果；可在群聊卡片停止旧回复并清空。</span>':(r.status==='uncertain'?'<button class="secondary" data-review-reconcile="'+id+'">核验助手端原聊天</button>':'')+(!queued?'<button class="secondary" data-review-resolve="'+id+'" data-review-status="sent">'+(r.kind==='progress_reaction'?'我已看到此表情':r.isChat?'已确认接收方可见':'我已收到此段文字')+'</button>':'')+(!sent?'<button class="secondary" data-review-resolve="'+id+'" data-review-status="abandoned">'+(queued?'停止此回执，保留记录':'放弃此回执，不再发送')+'</button>':'')+(r.canReportVisibility?'<button class="secondary" data-review-invisible="'+id+'">接收方看不到，暂停本群回复</button>':'')+(r.canResend?'<button class="secondary" data-review-resolve="'+id+'" data-review-status="pending">确认未收到，重发此段</button>':'');
   return '<article class="delivery-review-row" data-ui-key="review:'+id+'"><strong>'+(r.number?'任务 '+escape(r.number):r.isChat?'聊天回执':'命令回执')+' · '+escape(r.label)+'</strong><small>'+escape(r.title)+' · '+new Date(r.created).toLocaleString('zh-CN',{hour12:false})+'</small><details><summary>查看完整'+(r.kind==='text'?'文字':'原消息')+'</summary><p>'+escape(r.body)+'</p></details><p>'+escape(visibility||r.error||'送达状态尚未核实')+'</p>'+(visibility&&r.error?'<p>'+escape(r.error)+'</p>':'')+(r.lastCheck?'<small>最近核验：'+new Date(r.lastCheck.at).toLocaleString('zh-CN',{hour12:false})+' · '+escape(r.lastCheck.reason||'未取得确定证据')+'</small>':'')+'<div class="button-row">'+actions+'</div></article>';
 }
@@ -305,7 +309,7 @@ function renderNeeds(){
     $('currentNeedSummary').textContent=active?.summary||'收到消息后，助手会判断是继续已有需求，还是开始新的工作。';
     $('currentNeedSession').textContent=active?'第 '+active.seq+' 个会话':'';}
   $('currentNeed').textContent=(classic&&active?'当前需求 '+(active.number||'')+'：'+active.title+'\n第 '+active.seq+' 个续接会话 · ':'')+(active?(active.contextTokens>=sessions.budget?'下次处理前将保存交接记录，续开会话。':'上下文约 '+(active.contextTokens||0).toLocaleString()+' / '+sessions.budget.toLocaleString()+' tokens'):'旧需求和历史记录会保留，可随时找回。');
-  updateHTML($('needList'),list.map(n=>`<div class="need-item" data-ui-key="need:${escape(n.id)}"><strong>${n.number?'需求 '+n.number+'：':''}${escape(n.title)}</strong><small>第 ${n.seq} 个会话${n.archived?' · 已归档':''}</small><div>${escape(n.summary.slice(0,150))}</div>${n.archiveState&&n.archiveState!=='done'?`<p class="error">归档同步需核对：${escape(n.archiveError||'正在处理')}</p>`:''}<div class="card-actions">${!n.archived&&(!n.archiveState||n.archiveState==='done')?`<button data-switch-need="${escape(n.id)}" ${n.id===sessions.activeNeed?'disabled':''}>${n.id===sessions.activeNeed?'当前需求':'切换到此需求'}</button>`:''}${archiveButton('need',n)}${!n.archived&&n.archiveState&&n.archiveState!=='done'?`<button data-archive-kind="need" data-archive-id="${escape(n.id)}" data-archive-value="false">恢复显示并核对助手</button>`:''}${chatLink(n.url)}</div></div>`).join('')||'<p class="empty">此范围没有需求。</p>');
+  updateHTML($('needList'),list.map(n=>`<div class="need-item" data-ui-key="need:${escape(n.id)}"><strong>${n.number?'需求 '+n.number+'：':''}${escape(n.title)}</strong><small>第 ${n.seq} 个会话${n.archived?' · 已归档':''}</small><div>${escape(n.summary.slice(0,150))}</div>${focus?archiveIssue(n):n.archiveState&&n.archiveState!=='done'?`<p class="error">归档同步需核对：${escape(n.archiveError||'正在处理')}</p>`:''}<div class="card-actions">${!n.archived&&(!n.archiveState||n.archiveState==='done')?`<button data-switch-need="${escape(n.id)}" ${n.id===sessions.activeNeed?'disabled':''}>${n.id===sessions.activeNeed?'当前需求':'切换到此需求'}</button>`:''}${archiveButton('need',n)}${!n.archived&&n.archiveState&&n.archiveState!=='done'?`<button data-archive-kind="need" data-archive-id="${escape(n.id)}" data-archive-value="false">恢复显示并核对助手</button>`:''}${chatLink(n.url)}</div></div>`).join('')||'<p class="empty">此范围没有需求。</p>');
 }
 function renderPanels(){
   const c=state.config,r=state.runtime,n=state.conversations?.current||state.conversations?.needs?.find(n=>n.id===state.conversations.activeNeed);
@@ -396,6 +400,7 @@ async function refresh(){
     updateHTML($('outboxList'),outgoingHTML);
     if(state.deliveryReviewBatch){const b=state.deliveryReviewBatch;$('allDeliveryBatchStatus').textContent=(b.status==='running'?'正在核实':b.status==='done'?'上次核实':'核实已停止')+'：'+b.checked+'/'+b.total+' 条，已确认 '+b.verified+' 条，仍需核实 '+b.unresolved+' 条。（全部待核实回执；可点「人工核实 / 查看明细」处理）';$('reconcileAllDeliveries').disabled=b.status==='running';}
     restoreDetails();
+    if(focus)renderFocus(state);
     updateHTML($('eventList'),state.events.map(e=>`<div data-ui-key="event:${escape(e.id||e.created+e.message)}" class="event ${escape(e.level)}">${new Date(e.created).toLocaleTimeString('zh-CN',{hour12:false})}　${escape(e.message)}</div>`).join(''));
     const approvals=await api('approvals');updateHTML($('approvalList'),approvals.map(a=>`<div class="approval" data-ui-key="approval:${escape(a.id)}"><strong>待确认操作 #${escape(a.id)}</strong><pre>${escape(a.description)}</pre><button data-approve="${escape(a.id)}">同意本次</button> <button data-decline="${escape(a.id)}">拒绝</button></div>`).join(''));
     syncIssue.hidden=true;

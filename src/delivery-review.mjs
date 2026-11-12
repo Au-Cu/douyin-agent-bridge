@@ -1,3 +1,4 @@
+import {recipientEvidence} from './delivery-evidence.mjs';
 import {matchesPeer} from './douyin.mjs';
 import {randomUUID} from 'node:crypto';
 import {matchesOutgoingText} from './chat-text.mjs';
@@ -166,7 +167,7 @@ export class DeliveryReview{
   }
   view(kind,id){return {kind,id,rows:this.rows(kind,id).map(o=>{
     const p=data(o),op=this.engine.progress.get(p.operationId),bot=p.botId&&this.db.prepare('SELECT body FROM bot_messages WHERE id=?').get(p.botId),original=bot||p.messageId&&this.db.prepare('SELECT body FROM messages WHERE peer=? AND (id=? OR id=?)').get(o.peer,p.messageId,o.peer+':'+p.messageId),m=original?JSON.parse(original.body):null;
-    return {id:o.id,isChat:!!p.chatbot,operationId:p.operationId,number:op?.number,title:op?.title||this.chats.get?.(o.peer)?.displayName||'历史回执（原会话已变更）',kind:o.kind,status:o.status,label:o.kind==='progress_reaction'?'表情：'+(stages[p.stage]||p.stage):p.notification?'文字通知':`文字回复：第 ${p.segment||1}/${p.totalSegments||1} 段`,body:o.kind==='text'?o.body:'原消息：'+(m?.text||m?.title||m?.awemeId||'请在抖音核对原消息'),error:o.error,created:o.created,lastCheck:p.deliveryRecheck||null,recipientVisibility:p.recipientVisibility?.state||'unknown',canReportVisibility:o.kind==='text'&&p.chatbot&&this.chats.get(o.peer)?.type==='group'&&o.status==='sent',canResend:o.status==='uncertain'&&o.kind==='text'&&!!this.target(o)&&!this.target(o).deliveryPaused&&!p.contextReset&&p.recipientVisibility?.state!=='reported_invisible'&&!this.store.isArchived('task',p.operationId)&&!this.engine.interrupts.record(p.operationId)};
+      return {id:o.id,isChat:!!p.chatbot,operationId:p.operationId,number:op?.number,title:op?.title||this.chats.get?.(o.peer)?.displayName||'历史回执（原会话已变更）',kind:o.kind,status:o.status,label:o.kind==='progress_reaction'?'表情：'+(stages[p.stage]||p.stage):p.notification?'文字通知':`文字回复：第 ${p.segment||1}/${p.totalSegments||1} 段`,body:o.kind==='text'?o.body:'原消息：'+(m?.text||m?.title||m?.awemeId||'请在抖音核对原消息'),error:o.error,created:o.created,lastCheck:p.deliveryRecheck||null,...recipientEvidence(p),canReportVisibility:o.kind==='text'&&p.chatbot&&this.chats.get(o.peer)?.type==='group'&&o.status==='sent',canResend:o.status==='uncertain'&&o.kind==='text'&&!!this.target(o)&&!this.target(o).deliveryPaused&&!p.contextReset&&p.recipientVisibility?.state!=='reported_invisible'&&!this.store.isArchived('task',p.operationId)&&!this.engine.interrupts.record(p.operationId)};
   })};}
   sync(out){const p=data(out);if(p.operationId)this.engine.progress.sync(p.operationId);if(p.chatbot)this.chats.reconcile();}
   checkText(out,scan){

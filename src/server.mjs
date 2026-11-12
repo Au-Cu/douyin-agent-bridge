@@ -1,6 +1,7 @@
 import http from 'node:http';
 import {spawn} from 'node:child_process';
 import {attachVisualProgress} from './visual-progress-view.mjs';
+import {searchHistory,historyReplies} from './history-search.mjs';
 import { readFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -136,6 +137,8 @@ const server=http.createServer(async(req,res)=>{
       }
       if(req.method==='GET'&&path==='/api/models'){const chat=url.searchParams.get('mode')==='chat',harness=chat?store.config.chatHarness||'codex':active,data=await (chat?preferences.chatCatalog(harness):preferences.catalog(harness));return json(res,{...data,harness});}
       if(req.method==='GET'&&path==='/api/needs')return json(res,conversations.state({scope:archiveScope(url.searchParams.get('scope'))}));
+      if(req.method==='GET'&&path==='/api/history/search')return json(res,searchHistory(store,Object.fromEntries(url.searchParams)));
+      if(req.method==='GET'&&path==='/api/history/replies')return json(res,historyReplies(store,Object.fromEntries(url.searchParams)));
       if(req.method==='GET'&&path==='/api/commands')return json(res,{text:commandHelp});
       if(req.method==='GET'&&path==='/api/outbox/review')return json(res,deliveryReview.view(url.searchParams.get('kind'),String(url.searchParams.get('id')||'')));
       if(req.method==='GET'&&path==='/api/outbox/reconcile-batch')return json(res,{batch:deliveryReview.batchState()});
@@ -386,7 +389,7 @@ const server=http.createServer(async(req,res)=>{
       return json(res,{error:'未找到接口'},404);
     }
     if(req.method!=='GET')return json(res,{error:'不支持的方法'},405);
-    const assets={'/':'index.html','/classic.html':'classic.html','/app.js':'app.js','/style.css':'style.css','/classic.css':'classic.css','/dom.js':'dom.js','/views.js':'views.js','/ui-layout.js':'ui-layout.js','/group-settings.js':'group-settings.js'};if(!assets[path])return json(res,{error:'页面不存在'},404);
+    const assets={'/':'index.html','/classic.html':'classic.html','/focus.html':'focus.html','/focus.js':'focus.js','/focus.css':'focus.css','/app.js':'app.js','/style.css':'style.css','/classic.css':'classic.css','/dom.js':'dom.js','/views.js':'views.js','/ui-layout.js':'ui-layout.js','/group-settings.js':'group-settings.js'};if(!assets[path])return json(res,{error:'页面不存在'},404);
     const types={'.html':'text/html','.js':'text/javascript','.css':'text/css'};
     res.writeHead(200,{'Content-Type':types[extname(assets[path])]+'; charset=utf-8','Set-Cookie':`bridge_session=${token}; HttpOnly; SameSite=Strict; Path=/`,'Cache-Control':'no-store','Content-Security-Policy':"default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; frame-ancestors 'none'",'X-Content-Type-Options':'nosniff'});
     res.end(await readFile(join(project,'public',assets[path])));

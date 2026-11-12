@@ -28,7 +28,7 @@ try{
   }
   assert.ok(ready,'clean server must start');
   const identity=await (await request('instance')).json();assert.equal(resolve(identity.projectRoot),resolve(root));
-  for(const asset of ['/classic.html','/style.css','/classic.css','/app.js','/dom.js','/views.js','/ui-layout.js']){
+  for(const asset of ['/classic.html','/focus.html','/focus.css','/focus.js','/style.css','/classic.css','/app.js','/dom.js','/views.js','/ui-layout.js']){
     const response=await fetch(url+asset,{signal:AbortSignal.timeout(2000)});assert.equal(response.status,200,'UI asset '+asset+' must be served by the real packaged server');assert.ok((await response.text()).length>50);
     assert.ok(response.headers.get('content-security-policy')?.includes("script-src 'self'"),'both UI versions keep the production CSP');
   }
@@ -36,6 +36,9 @@ try{
   for(const key of ['knowledge','messages','outbox','tasks'])assert.equal(state[key].length,0);
   assert.equal(existsSync(join(root,'data','browser-profile')),false);
   assert.equal((await request('state',{auth:false})).status,401);
+  assert.equal((await request('history/search?q=test',{auth:false})).status,401);
+  assert.equal((await request('history/replies?kind=need&id=missing',{auth:false})).status,401);
+  assert.equal((await (await request('history/search?q=missing')).json()).total,0);
   const reconnected=await (await request('codex/reconnect',{method:'POST',body:{}})).json();assert.equal(typeof reconnected.deferred,'boolean');
   let recovered;for(let i=0;i<40;i++){recovered=await (await request('state')).json();if(recovered.runtime.auth.status==='ready'&&!recovered.runtime.auth.reconnectPending)break;await new Promise(r=>setTimeout(r,100));}
   assert.equal(recovered.runtime.auth.status,'ready');assert.equal(recovered.runtime.auth.reconnectPending,false);assert.equal(recovered.config.owner,null);
@@ -45,6 +48,8 @@ try{
   const invalid=await request('preferences',{method:'POST',body:{reasoningEffort:'unavailable-level'}});assert.equal(invalid.status,400);assert.equal((await (await request('state')).json()).config.reasoningEffort,'max');
   const need=await (await request('needs/new',{method:'POST',body:{title:'合成需求'}})).json();assert.ok(need.thread.startsWith('fixture-thread-'));
   const needs=await (await request('needs')).json();assert.equal(needs.activeNeed,need.id);assert.equal(needs.needs.length,1);
+  const found=await (await request('history/search?q='+encodeURIComponent('需求 '+need.number))).json();assert.equal(found.total,1);assert.equal(found.items[0].id,need.id);
+  assert.equal((await (await request('history/replies?kind=need&id='+need.id)).json()).rows.length,0);
   assert.ok((await (await request('commands')).json()).text.includes('/密度 2|4|8'));
   // Exercise the packaged server and real SQLite, with a disposable empty
   // profile and protocol fixture. No user records or real messages are used.

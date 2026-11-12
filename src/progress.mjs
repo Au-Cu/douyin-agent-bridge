@@ -1,3 +1,4 @@
+import {recipientEvidence} from './delivery-evidence.mjs';
 import {attachmentInstructions} from './attachment-batch.mjs';
 import {createHash} from 'node:crypto';
 import {parseCommand} from './commands.mjs';
@@ -259,7 +260,7 @@ export class Progress{
       }
     }finally{this.inspecting=false;}
   }
-  state(){return this.open().map(o=>({id:o.id,number:o.number,title:o.title||operationTitle(o.request),shortId:createHash('sha256').update(o.id).digest('hex').slice(0,8),status:o.status,phase:o.phase,detail:this.status(o.id),started:o.started,created:o.created}));}
+  state(){return this.open().map(o=>({id:o.id,number:o.number,title:o.title||operationTitle(o.request),shortId:createHash('sha256').update(o.id).digest('hex').slice(0,8),status:o.status,phase:o.phase,kind:o.kind,needId:o.need_id,canCheckExecution:o.status==='uncertain'&&!!o.turn&&!!o.thread,detail:this.status(o.id),started:o.started,created:o.created}));}
   cards(options={}){
     const {limit=100,scope='current',status='all',peer=''}=typeof options==='number'?{limit:options}:options;
     const where=scope==='all'?'1=1':scope==='archived'?'COALESCE(a.archived,0)=1':'COALESCE(a.archived,0)=0';
@@ -271,7 +272,7 @@ export class Progress{
       for(const [id,label] of [[assistant,'需求对话'],[parent?.thread,'原任务对话'],...this.tasks(parent?.id||'').map(t=>[t.thread,'原任务目标：'+t.alias]),[op.thread,'本轮对话'],...tasks.map(t=>[t.thread,'目标：'+t.alias])]){const url=this.codex.threadUrl?this.codex.threadUrl(id):codexThreadUrl(id);if(url)links.set(id,{label,url});}
       const retryGroups=new Map(),events=this.db.prepare('SELECT e.*,t.alias,t.status AS task_status FROM task_retry_events e LEFT JOIN tasks t ON t.id=e.task_id WHERE e.operation_id=? ORDER BY e.id').all(op.id);
       for(const e of events){if(!retryGroups.has(e.task_id)){const wait=this.db.prepare('SELECT * FROM task_waits WHERE task_id=?').get(e.task_id);retryGroups.set(e.task_id,{label:e.alias?'目标：'+e.alias:'需求对话',taskStatus:e.task_status||op.status,wait:wait?.attempts?{paused:!!wait.paused,nextAttempt:wait.next_attempt}:null,events:[]});}retryGroups.get(e.task_id).events.push({attempt:e.attempt,at:e.at,outcome:e.outcome,reason:e.reason,legacy:!!e.legacy});}
-      return {id:op.id,number:op.number,title:op.title||operationTitle(op.request),kind:op.kind,status:op.status,phase:op.phase,canCheckExecution:op.status==='uncertain'&&!!op.turn&&!!op.thread,executionCheck:this.checks.get(op.id)||null,...(peer?{request:op.request}:{}),videoIds,canInterrupt:op.kind!=='control'&&!this.stopped(op.id)&&['queued','running','sending','waiting','blocked','uncertain','failed_delivery'].includes(op.status),archived:!!op.archived,links:[...links.values()],detail:this.status(op.id),receipts,retries:[...retryGroups.values()],replies:rows.filter(r=>r.kind==='text').map(r=>({id:r.id,status:r.status,error:r.error,...(peer?{body:r.body}:{}),notification:!!JSON.parse(r.payload||'{}').notification})),targets:tasks.map(t=>({alias:t.alias,status:t.status,result:t.result?.slice(0,300)}))};
+      return {id:op.id,number:op.number,title:op.title||operationTitle(op.request),kind:op.kind,status:op.status,phase:op.phase,canCheckExecution:op.status==='uncertain'&&!!op.turn&&!!op.thread,executionCheck:this.checks.get(op.id)||null,...(peer?{request:op.request}:{}),videoIds,canInterrupt:op.kind!=='control'&&!this.stopped(op.id)&&['queued','running','sending','waiting','blocked','uncertain','failed_delivery'].includes(op.status),archived:!!op.archived,links:[...links.values()],detail:this.status(op.id),receipts,retries:[...retryGroups.values()],replies:rows.filter(r=>r.kind==='text').map(r=>({id:r.id,status:r.status,error:r.error,...(peer?{body:r.body}:{}),notification:!!JSON.parse(r.payload||'{}').notification,...recipientEvidence(JSON.parse(r.payload||'{}'))})),targets:tasks.map(t=>({alias:t.alias,status:t.status,result:t.result?.slice(0,300)}))};
     });
   }
 }
