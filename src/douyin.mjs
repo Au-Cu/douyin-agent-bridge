@@ -219,7 +219,15 @@ export function inspectReactionChoices(token) {
     const value=label+' '+src;
     const emoji=/(?:^|[\s\[【])奋斗(?:[\]】\s]|$)/.test(label)?'[奋斗]':/👌|\[OK\]|(?:^|[\s_/-])ok[_\s.-]?(?:hand)?(?:[\s_.?/-]|$)|(?:^|[^a-f\d])1f44c(?:[^a-f\d]|$)/i.test(value)?'👌':/👀|眼睛|围观|(?:^|[^a-f\d])1f440(?:[^a-f\d]|$)/i.test(value)?'👀':/🎉|庆祝|撒花|(?:^|[^a-f\d])1f389(?:[^a-f\d]|$)/i.test(value)?'🎉':/✅|完成|勾选|2705/i.test(value)?'✅':/💪|肌肉|1f4aa/i.test(value)?'💪':/🤠|牛仔|1f920/i.test(value)?'🤠':/👍|\[赞\]|\[强\]|点赞|(?:^|[^a-f\d])1f44d(?:[^a-f\d]|$)/i.test(value)?'👍':'';
     if(!emoji)continue;
-    const target=img?(img.closest('button,[role="button"]')||img):(e.closest('button,[role="button"]')||e);
+    let target=img?(img.closest('button,[role="button"]')||img):(e.closest('button,[role="button"]')||e);
+    // Some Douyin menus render a decorative icon over the actual clickable tile.
+    // Accept only the hit-tested ancestor of this single icon within the menu.
+    if(img&&target===img&&getComputedStyle(img).pointerEvents==='none'){
+      const rect=img.getBoundingClientRect();
+      const hit=document.elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2);
+      if(hit&&hit!==img&&hit.contains(img)&&hit.querySelectorAll('img').length===1&&
+        roots.some(root=>root!==hit&&root.contains(hit)))target=hit;
+    }
     if(choices.some(c=>c.element===target))continue;
     const index=choices.length;target.setAttribute('data-bridge-reaction-choice',token+'-'+index);
     choices.push({element:target,index,emoji,label:label.slice(0,80),fresh:!!before&&!before.has(target),selected:target.getAttribute('aria-pressed')==='true'||target.getAttribute('data-state')==='checked'});
@@ -446,7 +454,10 @@ export class DouyinAdapter {
           if(fn===inspectQuoteMenuDiagnostic)return {frames:await Promise.all(quoteMenuSurfaces.map(async(frame,index)=>({index,...await browserRead(frame.evaluate(fn))})))};
           return surface.evaluate(fn,arg);
         },wait:ms=>new Promise(r=>setTimeout(r,ms)),verify:async()=>{checkWork();if(!matchesPeer((await this.scan()).peer,owner))throw new Error('会话已切换，停止准备引用');},openMenu:async()=>{
-          await this.page.keyboard.press('Escape');await Promise.all(quoteMenuSurfaces.map(frame=>frame.evaluate(captureMessageMenu)));await surface.locator('[data-bridge-quote-source="true"]').last().click({button:'right',timeout:3000});
+          await this.page.keyboard.press('Escape');await Promise.all(quoteMenuSurfaces.map(frame=>frame.evaluate(captureMessageMenu)));
+          const source=surface.locator('[data-bridge-quote-source="true"]');
+          if(await source.count()!==1)throw new Error('无法定位唯一的原消息引用区域');
+          await source.click({button:'right',position:{x:5,y:5},timeout:3000});
         },choose:async token=>{checkWork();await menuSurface.evaluate(clickQuoteAction,token);},diagnostic:v=>{this.lastQuoteDiagnostic=v;}},replyToMessageId);
       }
       body=plainText?String(text).trim():toPlainChatText(text);
@@ -560,9 +571,17 @@ export class DouyinAdapter {
       if(!matchesPeer(current.peer,owner))throw new Error('会话已切换，已取消表情回应');
       const frame=selected.menu.surface,option=await frame.locator('[data-bridge-reaction-choice="'+selected.menu.token+'-'+choice.index+'"]').elementHandle({timeout:800});
       try{
-        const ready=await foregroundFrame(frame)&&await option.evaluate(element=>{
-          const rect=element.getBoundingClientRect(),hit=document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2);
-          if(!element.isConnected||!hit||!element.contains(hit))return false;
+        await option.scrollIntoViewIfNeeded({timeout:1000}).catch(error=>{
+          if(error.name!=='TimeoutError')throw error;
+        });
+        const position=await option.evaluate(element=>{
+          const rect=element.getBoundingClientRect();
+          if(!element.isConnected||!rect.width||!rect.height)return null;
+          const point=[[.5,.5],[.25,.5],[.75,.5],[.5,.25],[.5,.75]].find(([x,y])=>{
+            const hit=document.elementFromPoint(rect.left+rect.width*x,rect.top+rect.height*y);
+            return hit&&element.contains(hit);
+          });
+          if(!point)return null;
           // A moving image can fail Playwright's stability check even while
           // its native menu is usable. Block a misdirected pointer if it moves
           // between the hit test and Chromium's trusted click.
@@ -570,11 +589,17 @@ export class DouyinAdapter {
           const types=['pointerdown','mousedown','pointerup','mouseup','click'];
           for(const type of types)window.addEventListener(type,guard,true);
           globalThis.__douyinBridgeReleaseReactionClick=()=>{for(const type of types)window.removeEventListener(type,guard,true);};
-          return true;
+          return {x:rect.width*point[0],y:rect.height*point[1]};
         });
-        if(!ready)return {supported:false,notSubmitted:true,retryable:true,code:'REACTION_CHOICE_BLOCKED',reason:'目标表情尚不可点击，未提交。'};
+        if(!position)return {supported:false,notSubmitted:true,retryable:true,code:'REACTION_CHOICE_BLOCKED',reason:'表情菜单可见，但选项中心及周边均无法命中，尚未点击。'};
+        let moving=false;
+        try{await option.click({trial:true,position,timeout:650});}
+        catch(error){
+          if(!/element is not stable/.test(error.message)||frame.parentFrame())throw error;
+          moving=true;
+        }
         checkWork();submitted=true;
-        await option.click({force:true,timeout:800});
+        await option.click({position,force:moving,timeout:1000});
       }finally{
         await frame.evaluate(()=>{globalThis.__douyinBridgeReleaseReactionClick?.();delete globalThis.__douyinBridgeReleaseReactionClick;}).catch(()=>{});
         await option.dispose().catch(()=>{});

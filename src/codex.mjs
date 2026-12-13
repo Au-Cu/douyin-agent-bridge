@@ -138,9 +138,15 @@ export class CodexClient extends EventEmitter {
       } else this.send({id:msg.id,error:{code:-32601,message:'Unsupported client request'}});
       return;
     }
-    if(msg.method==='item/completed'&&msg.params?.item?.type==='agentMessage') {
+    if(msg.method==='item/completed'&&['agentMessage','webSearch'].includes(msg.params?.item?.type)) {
       const p=msg.params; const r=[...this.runs.values()].find(r=>r.threadId===p.threadId&&(!p.turnId||r.turnId===p.turnId));
-      if(r)r.text=p.item.text||r.text;
+      if(r&&p.item.type==='agentMessage')r.text=p.item.text||r.text;
+      if(r&&p.item.type==='webSearch')r.usedWebSearch=true;
+    }
+    if(msg.method==='item/completed'&&msg.params?.item?.type==='mcpToolCall'){
+      const {threadId,turnId,item}=msg.params;
+      const run=this.runs.get(turnId)||this.runs.get('starting:'+threadId);
+      if(run?.threadId===threadId)run.onMcpResult?.(item);
     }
     if(this.restricted&&msg.method==='item/started'&&!['userMessage','agentMessage','reasoning','contextCompaction'].includes(msg.params?.item?.type)&&!(this.allowPublicWeb&&msg.params?.item?.type==='webSearch')&&!(msg.params?.item?.type==='dynamicToolCall'&&this.allowedChatTools.has(msg.params.item.tool))){
       this.close();throw new Error('普通聊天的工具隔离校验失败，已停止连接，未交付模型输出');
@@ -173,7 +179,8 @@ export class CodexClient extends EventEmitter {
     else {
       const items=(turn.items||[]).filter(i=>i.type==='agentMessage');
       const usage=this.usage.get(r.threadId);
-      r.resolve({text:items.at(-1)?.text||r.text||'任务已结束，未返回文字结果。',turnId:turn.id,tokenUsage:usage?.turnId===turn.id?usage:undefined});
+      const usedWebSearch=r.usedWebSearch||turn.items?.some(item=>item.type==='webSearch');
+      r.resolve({text:items.at(-1)?.text||r.text||'任务已结束，未返回文字结果。',turnId:turn.id,...(usedWebSearch?{usedWebSearch:true}:{}),tokenUsage:usage?.turnId===turn.id?usage:undefined});
     }
   }
   approve(id,allow) {
@@ -223,7 +230,7 @@ export class CodexClient extends EventEmitter {
     checkWork();if(this.threadLocks.has(threadId)||this.interrupting.has(threadId))throw Object.assign(new Error('目标聊天已有任务运行或中断结果仍需核实，正在等待同一聊天的写入权'),{code:'THREAD_BUSY',notSubmitted:true,threadId});
     const token=Symbol(threadId);this.threadLocks.set(threadId,token);try{return await raceWork(this.runThread(threadId,input,options));}catch(e){e.threadId||=threadId;throw e;}finally{if(this.threadLocks.get(threadId)===token)this.threadLocks.delete(threadId);}
   }
-  async runThread(threadId,input,{toolHandler,onStarted,onSubmitted,timeoutMs=15*60*1000,waitForCompletion=false,reconcileIntervalMs=30000,onWaitState,resume=true,effort,model,serviceTier,outputSchema,interruptOnTimeout=false,assistant=false}={}) {
+  async runThread(threadId,input,{toolHandler,onMcpResult,onStarted,onSubmitted,timeoutMs=15*60*1000,waitForCompletion=false,reconcileIntervalMs=30000,onWaitState,resume=true,effort,model,serviceTier,outputSchema,interruptOnTimeout=false,assistant=false}={}) {
     await this.ensureAuthenticated();
     checkWork();
     if(this.ephemeral.has(threadId)&&this.ephemeral.get(threadId)!==this.generation)throw Object.assign(new Error('登录更新后需重新建立只读分析会话'),{code:'CODEX_AUTH_CHANGED'});
@@ -236,7 +243,7 @@ export class CodexClient extends EventEmitter {
     let resolve,reject; const promise=new Promise((a,b)=>{resolve=a;reject=b;});
     promise.catch(()=>{}); // A disconnect can reject this before turn/start itself rejects.
     // Register before turn/start so a fast tool call or final event cannot race the response.
-    const r={threadId,resolve,reject,text:'',toolHandler,timer:null,turnReady:Promise.withResolvers(),completion:Promise.withResolvers(),submitted:false,ephemeral:this.ephemeral.has(threadId)};const provisional='starting:'+threadId;this.runs.set(provisional,r);
+    const r={threadId,resolve,reject,text:'',toolHandler,onMcpResult,timer:null,turnReady:Promise.withResolvers(),completion:Promise.withResolvers(),submitted:false,ephemeral:this.ephemeral.has(threadId)};const provisional='starting:'+threadId;this.runs.set(provisional,r);
     const signal=workSignal(),scope=operationContext.getStore();
     r.scope=scope;
     if(scope){scope.nativeRuns||=new Set();scope.nativeRuns.add(r);}

@@ -61,6 +61,7 @@ export function inspectQuoteDraft(){
 }
 export function locateQuoteSource({messageId,scroll=false}){
   const scope=this?.document?this:globalThis,document=scope.document,row=[...document.querySelectorAll('[data-bridge-message-id]')].find(e=>e.getAttribute('data-bridge-message-id')===messageId);
+  for(const e of document.querySelectorAll('[data-bridge-quote-source]'))e.removeAttribute('data-bridge-quote-source');
   if(row){const e=row.querySelector('[class*="MessageBoxContentactiveClickArea"]')||row;e.setAttribute('data-bridge-quote-source','true');return {found:true};}
   if(scroll){let e=document.querySelector('[data-bridge-message-id]');for(;e;e=e.parentElement)if(e.scrollHeight>e.clientHeight+40&&/auto|scroll/.test(scope.getComputedStyle(e).overflowY)){scope.__douyinBridgeQuoteScroller=e;const before=e.scrollTop;e.scrollTop-=Math.max(300,e.clientHeight*.85);return {found:false,moved:e.scrollTop!==before};}}
   return {found:false,moved:false};

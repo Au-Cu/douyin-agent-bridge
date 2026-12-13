@@ -1,7 +1,20 @@
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { resolve,dirname,join } from 'node:path';
+import { resolve,dirname,join,delimiter,isAbsolute } from 'node:path';
 import {createRequire} from 'node:module';
+
+export function personalCodexExecutable(env=process.env, platform=process.platform){
+  if(env.CODEX_BIN)return env.CODEX_BIN;
+  if(platform==='win32'){
+    for(const entry of (env.PATH||env.Path||'').split(delimiter)){
+      const folder=entry.replace(/^"|"$/g,'');
+      if(!isAbsolute(folder)||!/[\\/]WindowsApps[\\/]OpenAI\.Codex_[^\\/]+[\\/]app[\\/]resources[\\/]?$/i.test(folder))continue;
+      const executable=join(folder,'codex.exe');
+      if(existsSync(executable))return executable;
+    }
+  }
+  return 'codex';
+}
 
 // Prefer the official installed native binary so Windows shutdown does not
 // leave a Node wrapper's child holding RPC pipes open. Preserve its package

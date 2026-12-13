@@ -102,3 +102,15 @@ test('三个阶段选择不同表情；展开更多后核验庆祝表情，已�
     const repeat=await a.react(owner,'7000000000001',{emojis:['🎉']});assert.equal(repeat.verified,undefined);assert.equal((await page.evaluate(()=>window.reactionClicks)).length,3);
   }finally{await browser.close();}
 });
+
+test('a decorative reaction icon resolves only to its single-icon click tile',async t=>{
+  const browser=await launchTestBrowser(t);if(!browser)return;
+  try{
+    const page=await browser.newPage();
+    await page.setContent('<div role="menu" style="width:300px"><div id="tile" style="width:32px;height:32px"><img alt="[奋斗]" width="32" height="32" style="pointer-events:none"></div></div>');
+    const {choices}=await page.evaluate(inspectReactionChoices,'tile-test');
+    assert.equal(choices.length,1);
+    assert.equal(choices[0].emoji,'[奋斗]');
+    assert.equal(await page.locator('[data-bridge-reaction-choice="tile-test-0"]').getAttribute('id'),'tile');
+  }finally{await browser.close();}
+});

@@ -1,0 +1,26 @@
+name: Candidate Codex chat isolation
+on:
+  push:
+    branches: ['verify/chat-codex-*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  wire:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: npm ci --no-audit --no-fund
+      - run: npm install --prefix candidate-runtime --no-audit --no-fund @openai/codex@0.177.1
+      - run: node candidate-runtime/node_modules/@openai/codex/bin/codex.js --version
+      - run: node --test test/chat-sandbox.test.mjs
+        env:
+          CODEX_BIN: ${{ github.workspace }}/candidate-runtime/node_modules/@openai/codex/bin/codex.js

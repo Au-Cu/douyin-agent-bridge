@@ -4,6 +4,7 @@ import { createHash,randomUUID } from 'node:crypto';
 import { runFfmpeg } from './media.mjs';
 import {durableJson,durableWrite} from './durable.mjs';
 import {checkWork} from './execution.mjs';
+import {createNativeVideoReader} from './native-video.mjs';
 
 const VERSION='continuous-v2';
 export function planVisualSegments(sheets,duration,fps,maxSheets=8) {
@@ -74,6 +75,8 @@ export class VisualAnalyzer {
   }
   async analyze(learned,{fps=4,onProgress=()=>{}}={}) {
     const {folder,video,manifest,segments}=await this.prepare(learned,fps);const results=[];
+    const readNative=createNativeVideoReader(this.codex,video);
+    let nativeUnavailable=false;
     onProgress(0,segments.length);
     const statePath=join(dirname(learned.path),'visual-report.json');
     const save=async(status,error='')=>{
@@ -113,13 +116,25 @@ export class VisualAnalyzer {
           }
           throw new Error('未授权的视觉分析工具');
         }};
-        const result=this.codex.runReadOnly?await this.codex.runReadOnly(input,{...options,tools:visualTools}):await this.codex.run(await this.codex.createCoordinator(visualTools,true),input,options);
+        let result,visualMethod='continuous-images';
+        if(!nativeUnavailable){
+          try{
+            result=await readNative({start:segment.start,end:segment.end,fps,settings:callSettings,prompt});
+            if(result)visualMethod='codex-native-video';
+          }catch(error){
+            checkWork();
+            if(error.code==='TASK_INTERRUPTED')throw error;
+            nativeUnavailable=true;
+            this.log('原生视频工具未完成画面核验，改用连续画面分析。');
+          }
+        }
+        result??=this.codex.runReadOnly?await this.codex.runReadOnly(input,{...options,tools:visualTools}):await this.codex.run(await this.codex.createCoordinator(visualTools,true),input,options);
         checkWork();
-        const observation={version:VERSION,start:segment.start,end:segment.end,text:result.text,detailedViews,settings:callSettings};
+        const observation={version:VERSION,start:segment.start,end:segment.end,text:result.text,detailedViews,settings:callSettings,visualMethod};
         durableJson(resultPath,observation);results.push(observation);await save('partial');onProgress(results.length,segments.length);
       }
       const report=await save('complete');
-      const notes=`# 全时段视觉观察\n\n采样：${fps} fps；覆盖 0–${learned.seconds.toFixed(2)} 秒；${manifest.sheets.length} 张连续画面组；${results.length} 段。每组 2×2 连续画面，保留时间顺序。\n\n${results.map(r=>`## ${r.start.toFixed(1)}–${r.end.toFixed(1)} 秒\n\n${r.text}`).join('\n\n')}`;
+      const notes=`# 全时段视觉观察\n\n采样：${fps} fps；覆盖 0–${learned.seconds.toFixed(2)} 秒；保留 ${manifest.sheets.length} 张连续画面组；${results.length} 段。每组 2×2 连续画面，保留时间顺序。\n\n${results.map(r=>`## ${r.start.toFixed(1)}–${r.end.toFixed(1)} 秒\n\n画面来源：${r.visualMethod==='codex-native-video'?'GPT‑6.3 Astra 内置视频工具':'连续画面组'}\n\n${r.text}`).join('\n\n')}`;
       durableWrite(join(dirname(learned.path),'visual-analysis.md'),notes);return {...report,notes};
     }catch(e){await save('partial',e.message);if(e.code==='TASK_INTERRUPTED')throw e;throw new Error(`全时段视觉分析尚未完成（${results.length}/${segments.length} 段已保存，可续做）：${e.message}`,{cause:e});}
   }

@@ -42,9 +42,13 @@ export function initGroupSettings({api,notice,escape,getState,refresh}){
     button.disabled=true;try{await api('chat-sessions/reset',{peer:key,confirmed:true,stopPending});notice('已切换到空白群聊会话。旧会话的归档结果可在“会话与归档”查看。');await refresh();}catch(e){notice(e.message,true);}finally{button.disabled=false;}
   });
   $('aiChatList').addEventListener('change',async event=>{
-    const select=event.target,key=select.dataset.groupVideo||select.dataset.groupVideoLimit;if(!key)return;select.disabled=true;
+    const select=event.target,key=select.dataset.groupVideo||select.dataset.groupVideoLimit||select.dataset.groupRecommendations;if(!key)return;select.disabled=true;
     const chat=getState().aiChats.chats.find(c=>c.chatKey===key);
-    try{await api('ai-chats/save',{chatKey:key,mode:'chat',enabled:chat.enabled,...(select.dataset.groupVideo?{videoOverview:select.checked}:{videoMaxSeconds:Number(select.value)})});notice('本群视频设置已保存，仅对下一轮消息生效。');}
+    try{
+      const setting=select.dataset.groupRecommendations?{videoRecommendations:select.checked}:select.dataset.groupVideo?{videoOverview:select.checked}:{videoMaxSeconds:Number(select.value)};
+      await api('ai-chats/save',{chatKey:key,mode:'chat',enabled:chat.enabled,...setting});
+      notice('本群视频设置已保存。');
+    }
     catch(e){notice(e.message,true);}finally{select.disabled=false;await refresh();}
   });
   for(const id of ['retentionEnabled','retentionAge','retentionUnit'])$(id).addEventListener('change',()=>{retentionDirty=true;$('retentionAge').max=$('retentionUnit').value==='days'?'3650':'87600';});
@@ -65,6 +69,7 @@ export function initGroupSettings({api,notice,escape,getState,refresh}){
       const s=chat.sessions||{},current=s.current,limit=chat.videoMaxSeconds||120,busy=s.busy||s.pending||current?.state==='uncertain';
       const key=escape(chat.chatKey),options=[30,60,120,180,300,...([30,60,120,180,300].includes(limit)?[]:[limit])].sort((a,b)=>a-b).map(n=>'<option value="'+n+'" '+(limit===n?'selected':'')+'>'+n+' 秒</option>').join('');
       return '<div class="group-settings" data-ui-key="group-settings"><section class="settings-section" data-ui-key="group-video"><div class="settings-section-heading"><h4>视频概览</h4><span class="save-scope">选择后立即保存 · 下一轮生效</span></div><div class="settings-list"><label class="setting-row"><span class="setting-label">轻量看视频</span><input type="checkbox" data-group-video="'+key+'" '+(chat.videoOverview?'checked':'')+'></label><label class="setting-row"><span class="setting-label">视频时长上限</span><select data-group-video-limit="'+key+'">'+options+'</select></label></div><p class="hint">沿整段视频低密度取样，最多约 48 帧，并在本机转写口播。超限不分析；不进入个人学习资料库。</p></section>'
+        +'<section class="settings-section" data-ui-key="group-recommendations"><label class="setting-row"><span class="setting-label">每日视频推荐</span><input type="checkbox" data-group-recommendations="'+key+'" '+(chat.videoRecommendations?'checked':'')+'></label><p class="hint">开启后统计本群新分享的视频标题。每位成员同一主题至少有 3 条不同视频后，每 24 小时最多搜索并分享一条。需启用普通聊天的 Codex 网页搜索。群内只显示主题和链接。</p></section>'
         +'<section class="settings-section" data-ui-key="group-delivery"><div class="settings-section-heading"><h4>自动回复与记录</h4></div><p class="group-context-status">'+(chat.deliveryPaused?'已暂停自动回复：'+escape(chat.deliveryPauseReason||'用户暂停')+'。':'')+(current?'当前：'+backend(current.harness)+' 会话 '+current.seq+' · '+Number(current.tokens).toLocaleString()+' / '+Number(s.budget||16000).toLocaleString()+' tokens'+(current.error?' · '+escape(current.error):''):'新消息将建立本群的独立会话')+'</p><div class="button-row"><button class="secondary" data-group-pause="'+key+'">'+(chat.deliveryPaused?'恢复自动回复':'暂停自动回复')+'</button>'+(showRecords?this.recordControls(chat):'')+'</div></section>'
         +'<section class="settings-danger" data-ui-key="group-reset"><div class="settings-section-heading"><h4>清空上下文</h4></div><p class="hint">建立全新空白会话，不转接旧摘要。原会话归档，记录继续保留。</p><div class="settings-actions"><button class="secondary" data-group-reset="'+key+'" '+(!chat.enabled||s.clearing?'disabled':'')+'>'+(busy?'停止旧回复并清空':'清空上下文')+'</button></div>'+(busy?'<small>旧回复可以停止；未核实的现场继续保留，不阻止切换空白会话。</small>':'')+'</section></div>';
     },

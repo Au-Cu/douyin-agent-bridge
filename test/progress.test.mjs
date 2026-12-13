@@ -118,6 +118,16 @@ test('弹层遮挡仅对确定未点击的表情退避三次；点击不明的�
   }finally{h.s.close();}
 });
 
+test('已失败的表情重试让出发送通道给同会话文字',async()=>{
+  const h=harness();try{
+    const reaction=h.s.enqueueReply(owner.chatKey,'',{kind:'progress_reaction',priority:160,payload:{reactionAttempt:{attempts:1}}});
+    const text=h.s.enqueueReply(owner.chatKey,'已生成的文字');
+    await h.engine.deliver();
+    assert.equal(h.s.db.prepare('SELECT status FROM outbox WHERE id=?').get(text).status,'sent');
+    assert.equal(h.s.db.prepare('SELECT status FROM outbox WHERE id=?').get(reaction).status,'pending');
+  }finally{h.s.close();}
+});
+
 test('派发调度只锁具体目标聊天，不同目标并行，同目标后续任务串行',async()=>{
   const h=harness();try{h.s.saveConfig({targets:[{id:'chat-A',alias:'A'},{id:'chat-B',alias:'B'}]});const a=h.engine.dispatch('A','第一个','授权A'),again=h.engine.dispatch('A','第二个','授权A2'),b=h.engine.dispatch('B','独立任务','授权B');let release,started;const ready=new Promise(r=>started=r),hold=new Promise(r=>release=r),calls=[];
     h.c.run=async(id,input,o)=>{calls.push(id);const turnId='turn-'+calls.length;o.onSubmitted();o.onStarted(turnId);if(calls.length===1){started();await hold;}return {text:'完成',turnId};};

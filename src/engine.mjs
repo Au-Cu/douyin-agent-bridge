@@ -341,7 +341,7 @@ export class BridgeEngine {
         const existing=this.store.knowledge(message.awemeId);
         if(existing){learned=JSON.parse(await readFile(join(dirname(existing.path),'metadata.json'),'utf8'));learned.path=existing.path;this.store.event('复用已保存的视频资料，无需重复下载');}
         else {
-          learned=await this.media.process(message,(this.preferences?.agentConfig?.().maxVideoSeconds??this.store.config.maxVideoSeconds));
+          learned=await this.media.process(message,(this.preferences?.agentConfig?.().maxVideoSeconds??this.store.config.maxVideoSeconds),{preferNativeAudio:true});
           this.store.addKnowledge({...learned,summary:''});
         }
         if(learned.kind!=='album')await this.analyzeVisual(learned);
@@ -627,7 +627,11 @@ export class BridgeEngine {
         if(!peer){this.store.delivery(candidate.id,'superseded','普通聊天配置已变更，旧回复不再发送');continue;}
         if(peer.deliveryPaused){this.store.delivery(candidate.id,'held','本群自动回复已暂停，保留原文');continue;}
       }else if(candidate.peer===this.store.config.owner?.chatKey&&(!this.chats||this.chats.agentEnabled()))peer=this.store.config.owner;
-      if(peer&&(!out||(this.deliveryTurns.get(candidate.peer)||0)<(this.deliveryTurns.get(out.peer)||0))){
+      const reactionRetry=candidate.kind==='progress_reaction'&&(p.reactionAttempt?.attempts||0)>0;
+      const chosenRetry=out?.kind==='progress_reaction'&&(payload?.reactionAttempt?.attempts||0)>0;
+      if(peer&&(!out||(!reactionRetry&&chosenRetry)||(
+        reactionRetry===chosenRetry&&(this.deliveryTurns.get(candidate.peer)||0)<(this.deliveryTurns.get(out.peer)||0)
+      ))){
         out=candidate;target=peer;payload=p;
       }
     }

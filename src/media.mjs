@@ -37,7 +37,7 @@ export async function transcribe(wav,model,progress=()=>{}) {
   });
 }
 export class MediaProcessor {
-  constructor({root,adapter,modelsRoot=join(root,'models'),log=()=>{}}){Object.assign(this,{root,adapter,modelsRoot,log});}
+  constructor({root,adapter,modelsRoot=join(root,'models'),log=()=>{},nativeAudio}){Object.assign(this,{root,adapter,modelsRoot,log,nativeAudio});}
   async downloadCandidates(urls,destination,options) {
     let failure;
     for(const url of urls.slice(0,3)){
@@ -79,7 +79,7 @@ export class MediaProcessor {
     durableJson(join(folder,'metadata.json'),saved);
     return {...saved,path};
   }
-  async process(message,maxSeconds=1800,{folder:outputFolder,previews=true,requireDurationProbe=false}={}) {
+  async process(message,maxSeconds=1800,{folder:outputFolder,previews=true,requireDurationProbe=false,preferNativeAudio=false}={}) {
     checkWork();
     const id=message.awemeId;if(!/^\d{12,24}$/.test(id))throw new Error('未提取到有效视频 ID');
     const folder=outputFolder||join(this.root,'knowledge',id);await mkdir(folder,{recursive:true});
@@ -102,9 +102,23 @@ export class MediaProcessor {
     const seconds=probedSeconds||(match?Number(match[1])*3600+Number(match[2])*60+Number(match[3]):metadata.seconds||0);
     if(!seconds)throw new Error('未能确认视频时长，停止处理');
     if(seconds>maxSeconds)throw new Error(`实际视频长于 ${maxSeconds/60} 分钟，停止处理`);
-    this.log('正在本地转写口播：'+metadata.title.slice(0,50));
-    const segments=noAudio?[]:await transcribe(wav,join(this.modelsRoot,modelName));
-    const transcript=segments.map(s=>`[${Math.floor(s.seconds/60)}:${String(s.seconds%60).padStart(2,'0')}] ${s.text}`).join('\n');
+    let transcript = null;
+    let audioMethod = noAudio?'none':'local-asr';
+    if (!noAudio && preferNativeAudio && this.nativeAudio) {
+      try {
+        transcript = await this.nativeAudio({path:wav,seconds});
+        if (transcript !== null) audioMethod = 'codex-native-audio';
+      } catch (error) {
+        checkWork();
+        if (error.code === 'TASK_INTERRUPTED') throw error;
+        this.log('原生音频分析未返回可用结果，改用本地口播转写。');
+      }
+    }
+    if (transcript === null) {
+      if (!noAudio) this.log('正在本地转写口播：'+metadata.title.slice(0,50));
+      const segments=noAudio?[]:await transcribe(wav,join(this.modelsRoot,modelName));
+      transcript=segments.map(s=>`[${Math.floor(s.seconds/60)}:${String(s.seconds%60).padStart(2,'0')}] ${s.text}`).join('\n');
+    }
     const frames=[];const count=previews?Math.min(10,Math.max(2,Math.ceil(seconds/20))):0;
     for(let i=0;i<count;i++){
       checkWork();
@@ -113,9 +127,10 @@ export class MediaProcessor {
     }
     // Do not persist expiring CDN URLs, cookies or request headers.
     checkWork();
-    const saved={id,title:metadata.title,author:metadata.author,source:metadata.source,seconds,transcript,noAudio,frames,created:new Date().toISOString()};
+    const saved={id,title:metadata.title,author:metadata.author,source:metadata.source,seconds,transcript,noAudio,audioMethod,frames,created:new Date().toISOString()};
     durableJson(join(folder,'metadata.json'),saved);
-    const path=join(folder,'note.md');durableWrite(path,`# ${saved.title}\n\n来源：${saved.source}\n作者：${saved.author}\n时长：${seconds.toFixed(1)} 秒\n\n## 口播文字稿\n\n${transcript||(noAudio?'此视频没有音轨，后续依据连续视觉记录学习。':'未识别到有效口播，后续依据连续视觉记录学习。')}\n`);
+    const audioSource=audioMethod==='codex-native-audio'?'GPT‑6.3 Astra 原生音频':noAudio?'无音轨':'本地口播转写';
+    const path=join(folder,'note.md');durableWrite(path,`# ${saved.title}\n\n来源：${saved.source}\n作者：${saved.author}\n时长：${seconds.toFixed(1)} 秒\n口播来源：${audioSource}\n\n## 口播文字稿\n\n${transcript||(noAudio?'此视频没有音轨，后续依据连续视觉记录学习。':'未识别到有效口播，后续依据连续视觉记录学习。')}\n`);
     return {...saved,path};
   }
 }

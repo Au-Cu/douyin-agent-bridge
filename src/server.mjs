@@ -1,6 +1,7 @@
 import http from 'node:http';
 import {spawn} from 'node:child_process';
 import {attachVisualProgress} from './visual-progress-view.mjs';
+import {createNativeAudioReader} from './native-audio.mjs';
 import {searchHistory,historyReplies} from './history-search.mjs';
 import { readFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
@@ -65,9 +66,9 @@ function currentDouyinAccount(){
   }
   return accountWitnesses.get(key)||'';
 }
-const {codex,taskCodex,localCodex,desktopCodex,dsh,active}=runtimeClients({store,cwd:project,log});
-const media=new MediaProcessor({root:store.root,adapter,log});
+const {codex,taskCodex,localCodex,personalLocalCodex,desktopCodex,dsh,active}=runtimeClients({store,cwd:project,log});
 const preferences=new Preferences({store,codex});
+const media=new MediaProcessor({root:store.root,adapter,log,nativeAudio:createNativeAudioReader({codex,preferences})});
 const conversations=new Conversations({store,codex,preferences});
 const visual=new VisualAnalyzer({codex,log,settings:()=>preferences.agentWork()});
 const engine=new BridgeEngine({store,adapter,media,codex,taskCodex,visual,preferences,conversations});
@@ -216,7 +217,7 @@ const server=http.createServer(async(req,res)=>{
       if(path==='/api/codex/reconnect'){chatSandbox.invalidate();return json(res,await codex.reconnect());}
       if(path==='/api/codex/login'){
         if(active!=='codex')throw new Error('当前个人 Agent 使用 DeepSeek Harness，请在该应用完成登录。');
-        return json(res,await localCodex.beginChatGptLogin());
+        return json(res,await personalLocalCodex.beginChatGptLogin());
       }
       if(path==='/api/conversation-preferences'){
         if(!['chat','self','assistant'].includes(body.mode))throw new Error('无效会话模式');
