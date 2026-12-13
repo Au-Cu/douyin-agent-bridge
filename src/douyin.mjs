@@ -650,19 +650,26 @@ export class DouyinAdapter {
       let page;
       for(let i=0;i<30;i++){
         checkWork();
-        page=await tab.evaluate(inspectWorkPage,message.awemeId).catch(()=>null);
+        try{page=await browserRead(tab.evaluate(inspectWorkPage,message.awemeId));}
+        catch(error){checkWork();if(error.code==='BROWSER_READ_TIMEOUT')throw error;page=null;}
         const media=workMedia(message,page,found,safeMediaUrl);
         if(media)return media;
         await new Promise(resolve=>setTimeout(resolve,500));
       }
       throw workUnavailable(page);
-    } finally {signal?.removeEventListener('abort',abort);await tab.close();}
+    } finally {
+      signal?.removeEventListener('abort',abort);
+      // This tab belongs only to this video read. A hung close must not retain
+      // the media job and prevent an otherwise idle bridge from shutting down.
+      await raceWork(tab.close(),AbortSignal.timeout(6000)).catch(()=>{});
+    }
   }
   async download(url,destination,{image=false}={}) {
     checkWork();const signal=workSignal();
     if(!safeMediaUrl(url))throw new Error('拒绝非抖音媒体地址');
-    const cookies=await this.context.cookies(url);
-    const response=await fetch(url,{headers:{Referer:'https://www.douyin.com/', 'User-Agent':await this.page.evaluate(()=>navigator.userAgent),Cookie:cookies.map(c=>c.name+'='+c.value).join('; ')},signal:AbortSignal.any([AbortSignal.timeout(image?20000:180000),...(signal?[signal]:[])])});
+    const cookies=await browserRead(this.context.cookies(url));
+    const userAgent=await browserRead(this.page.evaluate(()=>navigator.userAgent));
+    const response=await fetch(url,{headers:{Referer:'https://www.douyin.com/', 'User-Agent':userAgent,Cookie:cookies.map(c=>c.name+'='+c.value).join('; ')},signal:AbortSignal.any([AbortSignal.timeout(image?20000:180000),...(signal?[signal]:[])])});
     if(!response.ok)throw new Error('视频下载失败 HTTP '+response.status);
     if(!safeMediaUrl(response.url))throw new Error('视频下载跳转到了不支持的域名');
     const {open}=await import('node:fs/promises');const file=await open(destination+'.part','w');let size=0,head=Buffer.alloc(0);
