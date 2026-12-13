@@ -8,7 +8,7 @@ import {sandboxTool} from './code-sandbox.mjs';
 import {chatInput} from './chat-input.mjs';
 const instructions=await readFile(new URL('../prompts/chat.md',import.meta.url),'utf8');
 
-// Audited against @openai/codex 0.166.0 (core/tools/spec_plan.rs). The catalog
+// Audited against @openai/codex 0.177.1 (core/tools/spec_plan.rs). The catalog
 // override is essential: shell_tool=false alone does NOT remove apply_patch.
 // Upgrade the pinned CLI only after the actual wire-tools test passes on both OSes.
 export const disabledChatFeatures=['shell_tool','view_image','apps','connectors','plugins','remote_plugin','plugin_hooks','hooks','codex_hooks','multi_agent','multi_agent_v2','multi_agent_mode','collab','collaboration_modes','browser_use','browser_use_external','computer_use','in_app_browser','in_app_chat','in_app_local_automation','image_generation','js_repl','code_mode','code_mode_host','code_mode_only','code_mode_tool_search','tool_search','search_tool','skill_search','skill_mcp_dependency_install','memories','memory_tool','goals','request_permissions_tool','request_permissions','request_rule','tool_suggest','sleep_tool','token_budget','deferred_executor','standalone_web_search','send_message_to_user_async','send_async_message','unavailable_dummy_tools','shell_snapshot','responses_websockets','responses_websockets_v2'];
@@ -38,7 +38,7 @@ export class ChatSandbox {
   }
   invalidate(){this.fingerprint='';}
   async _prepare(){
-    const installed=JSON.parse(await readFile(new URL('../node_modules/@openai/codex/package.json',import.meta.url),'utf8'));if(installed.version!=='0.166.0')throw new Error('普通聊天仅支持已验证的 Codex CLI 0.166.0，请运行 npm ci 恢复固定版本');
+    const installed=JSON.parse(await readFile(new URL('../node_modules/@openai/codex/package.json',import.meta.url),'utf8'));if(installed.version!=='0.177.1')throw new Error('普通聊天仅支持已验证的 Codex CLI 0.177.1，请运行 npm ci 恢复固定版本');
     await this.codex.ensureAuthenticated();
     let models;try{models=JSON.parse(await readFile(join(this.codexHome,'models_cache.json'),'utf8')).models;}catch{throw new Error('本机 Codex 模型目录不可读取，普通聊天保持关闭；请刷新模型名单后重试');}
     const caps=this.capabilities(),permissions={webSearch:caps.webSearch===true,publicTools:caps.publicTools===true,codeSandbox:caps.codeSandbox===true};if(permissions.codeSandbox&&!(await this.codeSandbox?.check())?.ready)throw new Error('代码沙箱尚未就绪，未向模型开放代码执行');
