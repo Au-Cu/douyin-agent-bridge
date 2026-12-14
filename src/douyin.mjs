@@ -419,7 +419,7 @@ export class DouyinAdapter {
   async clearDraft(owner,draft){
     checkWork();if(!matchesPeer((await this.scan()).peer,owner))throw new Error('会话已变化，保留草稿');
     const surface=this.chatFrame||this.page,editor=surface.locator('[contenteditable="true"],textarea').nth(draft.index),snapshot={index:draft.index,expected:draft.text,validateOnly:true};
-    await surface.evaluate(clearOwnedComposer,snapshot);await editor.press('Control+A');checkWork();
+    await surface.evaluate(clearOwnedComposer,snapshot);await editor.press('ControlOrMeta+A');checkWork();
     await surface.evaluate(clearOwnedComposer,snapshot);await editor.press('Backspace');
     if((await browserRead(surface.evaluate(inspectComposers)))[0]?.text)throw Object.assign(new Error('原生输入框未能清空自动草稿，已暂停此回复'),{code:'OWNED_DRAFT_CLEAR_FAILED',notSubmitted:true});
   }

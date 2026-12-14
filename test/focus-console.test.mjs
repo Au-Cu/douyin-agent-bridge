@@ -33,7 +33,7 @@ test('任务版保留三版切换，区分统计和发送依据，键盘搜索�
     await page.waitForFunction(()=>document.querySelector('#historyResults').textContent.includes('已归档'));
     assert.match(await page.locator('#historyResults').textContent(),/原回复/);
     await tabTo(page,'[data-history-replies="task"]');await page.keyboard.press('Enter');
-    await page.locator('#historyReplyDialog[open]').waitFor();assert.match(await page.locator('#historyReplyContent').textContent(),/独立预览/);
+    await page.locator('#historyReplyDialog[open] #historyReplyContent').getByText(/独立预览/).waitFor();
     await page.keyboard.press('Escape');assert.equal(await page.locator('#historyReplyDialog').evaluate(e=>e.open),false);
     await page.locator('#historyResults [data-note]').first().click();await page.locator('#noteDialog[open]').waitFor();await page.keyboard.press('Escape');
     await page.locator('.need-directory>summary').click();
