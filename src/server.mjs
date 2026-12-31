@@ -35,7 +35,7 @@ import {DeliveryReview} from './delivery-review.mjs';
 import {ChatSessions} from './chat-sessions.mjs';
 import {ChatMedia} from './chat-media.mjs';
 import {ArchiveRetention} from './retention.mjs';
-import {prepareDesktopShared} from './desktop-shared-setup.mjs';
+import {prepareDesktopShared,openLegacyDesktop} from './desktop-shared-setup.mjs';
 import {runtimeClients} from './runtime-clients.mjs';
 import {DshChatSandbox} from './dsh/chat-sandbox.mjs';
 import {ChatRuntime} from './chat-runtime.mjs';
@@ -222,6 +222,10 @@ const server=http.createServer(async(req,res)=>{
       if(req.method!=='POST')return json(res,{error:'未找到接口'},404);
       const body=await jsonBody(req);
       if(path==='/api/code-sandbox/check')return json(res,await codeSandbox.check());
+      if(path==='/api/desktop/open'){
+        if(body.confirm!==true)throw Error('请在控制台确认打开桌面应用');
+        return json(res,desktopCodex.ready?{ready:true}:await openLegacyDesktop(store.root));
+      }
       if(path==='/api/desktop/prepare')return json(res,await prepareDesktopShared(store.root));
       if(path==='/api/desktop/recover'){await desktopCodex.connect();await desktopCodex.request('thread/loaded/list',{},5000);let recovered=0;for(const task of store.db.prepare("SELECT t.*,w.reason FROM tasks t JOIN task_waits w ON w.task_id=t.id WHERE t.status IN ('queued','blocked') AND t.turn=''").all()){const op=JSON.parse(task.context||'{}').operationId;if(task.thread.startsWith('dsh:')||!/active writer|桌面共享连接尚未就绪/.test(task.reason)||engine.interrupts.record(op)||store.isArchived('task',op))continue;engine.progress.retry(task.id);recovered++;}return json(res,{recovered});}
       if(path==='/api/desktop/check'){try{await desktopCodex.connect();const loaded=await desktopCodex.request('thread/loaded/list',{},5000);return json(res,{ready:true,message:'已连接桌面共用服务；派发与中断使用原聊天',loadedThreads:loaded.data?.length||0});}catch(e){return json(res,{ready:false,message:e.code==='DESKTOP_NOT_CONNECTED'?e.message:'桌面共享连接暂不可用，保留未提交任务'});}}

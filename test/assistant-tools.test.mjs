@@ -1,3 +1,18 @@
+import {openLegacyDesktop} from '../src/desktop-shared-setup.mjs';
+test('desktop launch uses fixed commands without relaunching console or claiming readiness',async t=>{
+ const root=mkdtempSync(join(tmpdir(),'bridge 桌面 '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ mkdirSync(join(root,'desktop-shared'));
+ writeFileSync(join(root,'desktop-shared','connection.json'),'{}');
+ for(const platform of ['win32','darwin']){
+   const run=async(file,args,opts)=>{
+     assert.equal(opts.env.BRIDGE_DATA_DIR,root);
+     assert.equal(args.at(-1),platform==='win32'?'-NoOpen':'--no-open');
+     await assert.rejects(openLegacyDesktop(root,{platform,run}),/正在打开/);
+   };
+   assert.deepEqual(await openLegacyDesktop(root,{platform,run}),{requested:true});
+ }
+});
 import {Progress} from '../src/progress.mjs';
 import {Needs} from '../src/needs.mjs';
 import test from 'node:test';

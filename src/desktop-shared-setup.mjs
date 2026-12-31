@@ -9,9 +9,27 @@ import {durableJson} from './durable.mjs';
 import {sharedConfigFile} from './shared-codex-transport.mjs';
 
 const exec=promisify(execFile),project=fileURLToPath(new URL('../',import.meta.url)),sh=s=>"'"+s.replaceAll("'","'\\''")+"'";
+let launching=false;
+export async function openLegacyDesktop(root,{run=exec,platform=process.platform}={}){
+  if(launching)throw Error('正在打开 Codex，请稍候检查连接');
+  if(!['win32','darwin'].includes(platform))throw Error('当前平台不支持桌面连接');
+  launching=true;
+  try{
+    if(!existsSync(sharedConfigFile(root)))await prepareDesktopShared(root);
+    const win=platform==='win32';
+    const args=win?['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',join(project,'scripts','StartSharedCodex.ps1'),'-NoOpen']:
+      [join(project,'scripts','start-shared-codex-mac.mjs'),'--no-open'];
+    await run(win?'powershell.exe':process.execPath,args,{cwd:project,windowsHide:true,timeout:90000,env:{...process.env,BRIDGE_DATA_DIR:root}})
+      .catch(error=>{
+        if(/请先保存工作并完全退出/.test(error.stderr||''))throw Error('Codex 已更新。保存工作并完全退出桌面后，再点“打开并检查 Codex”即可自动修复连接。');
+        throw Error('桌面启动结果未确认。请先检查连接，必要时重新准备。');
+      });
+    return {requested:true};
+  }finally{launching=false;}
+}
 async function installedDesktop(){
   if(process.platform==='win32'){
-    const script="$all=Get-CimInstance Win32_Process; $app=$all | Where-Object { $_.Name -in @('ChatGPT.exe','Codex.exe') -and $_.ExecutablePath -match '\\\\WindowsApps\\\\OpenAI\\.' } | Select-Object -First 1; if($app){$core=$all | Where-Object { $_.ParentProcessId -eq $app.ProcessId -and $_.Name -eq 'codex.exe' -and $_.CommandLine -match '\\bapp-server\\b' } | Select-Object -First 1; if($core){@{original=$core.ExecutablePath;app=$app.ExecutablePath}|ConvertTo-Json -Compress}}";
+    const script="$package=Get-AppxPackage -Name OpenAI.Codex | Sort-Object Version -Descending | Select-Object -First 1; if($package){$app=Join-Path $package.InstallLocation 'app/ChatGPT.exe'; $core=Join-Path $package.InstallLocation 'app/resources/codex.exe'; if((Test-Path -LiteralPath $app) -and (Test-Path -LiteralPath $core)){@{original=$core;app=$app}|ConvertTo-Json -Compress;exit}}; $all=Get-CimInstance Win32_Process; $app=$all | Where-Object { $_.Name -in @('ChatGPT.exe','Codex.exe') -and $_.ExecutablePath -match '\\\\WindowsApps\\\\OpenAI\\.' } | Select-Object -First 1; if($app){$core=$all | Where-Object { $_.ParentProcessId -eq $app.ProcessId -and $_.Name -eq 'codex.exe' -and $_.CommandLine -match '\\bapp-server\\b' } | Select-Object -First 1; if($core){@{original=$core.ExecutablePath;app=$app.ExecutablePath}|ConvertTo-Json -Compress}}";
     try{const r=await exec('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],{windowsHide:true,timeout:8000});return JSON.parse(r.stdout);}catch{return {};}
   }
   for(const [original,app]of [['/Applications/ChatGPT.app/Contents/Resources/codex','/Applications/ChatGPT.app/Contents/MacOS/ChatGPT'],['/Applications/Codex.app/Contents/Resources/codex','/Applications/Codex.app/Contents/MacOS/Codex']])if(existsSync(original))return {original,app};return {};

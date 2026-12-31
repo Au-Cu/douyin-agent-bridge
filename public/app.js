@@ -416,7 +416,26 @@ async function refresh(){
     syncIssue.hidden=true;
   }catch(e){if($('syncStatus'))$('syncStatus').textContent='同步中断';const text='暂时无法确认最新状态：'+e.message;if(syncIssue.firstElementChild.textContent!==text)syncIssue.firstElementChild.textContent=text;syncIssue.hidden=false;}finally{busy=false;if(refreshAgain){refreshAgain=false;queueMicrotask(refresh);}}
 }
-action('prepareDesktopShared',async()=>{const r=await api('desktop/prepare',{});$('desktopSharedState').textContent='入口已准备。先结束桌面中的工作并完全退出，再运行：'+r.launcher+'。之后点击检查共享连接。';notice('共享入口已准备，当前聊天和任务未被中断。');});
+const openDesktop=document.createElement('button');
+openDesktop.id='openLegacyDesktop';
+openDesktop.textContent='打开并检查 Codex';
+$('prepareDesktopShared').before(openDesktop);
+$('desktopSharedState').textContent='仅传统项目派发需要共享连接。若桌面已在运行，请先保存工作并完全退出，再点“打开并检查 Codex”。';
+action('openLegacyDesktop',async anchor=>{
+  if(!await confirmAction({anchor,title:'打开桌面 Codex？',context:'传统项目派发',message:'不会关闭已打开的窗口，不会提交或重试任务。',confirmLabel:'打开并检查'}))return;
+  const state=$('desktopSharedState');
+  state.textContent='正在打开桌面应用…';
+  try{
+    await api('desktop/open',{confirm:true});
+    for(let n=0;n<4;n++){
+      await new Promise(resolve=>setTimeout(resolve,1500));
+      const check=await api('desktop/check',{});
+      if(check.ready){state.textContent=check.message;return;}
+    }
+    state.textContent='连接尚未确认。请先检查桌面是否已有窗口运行，稍后再点“检查共享连接”。任务未重发。';
+  }catch(e){state.textContent=e.message;throw e;}
+});
+action('prepareDesktopShared',async()=>{await api('desktop/prepare',{});$('desktopSharedState').textContent='已准备。保存工作并退出桌面应用后，点击“打开并检查 Codex”。';notice('共享入口已准备，当前聊天和任务未被中断。');});
 action('recoverDesktopTasks',async()=>{const r=await api('desktop/recover',{});notice('已恢复 '+r.recovered+' 项可证明未提交的写入受阻任务；结果不明、归档及中断的任务保持原状态。');});
 action('checkDesktopShared',async()=>{const r=await api('desktop/check',{});$('desktopSharedState').textContent=r.message;notice(r.message,!r.ready);});
 const foregroundHint='抖音窗口已打开。如果桌面没有切过去，请点击任务栏里的 Edge 窗口。';

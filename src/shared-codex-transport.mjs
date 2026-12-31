@@ -5,7 +5,7 @@ import {readFile,lstat,unlink} from 'node:fs/promises';
 import {join,dirname} from 'node:path';
 
 export const sharedConfigFile=root=>join(root,'desktop-shared','connection.json');
-export const desktopUnavailable=()=>Object.assign(new Error('桌面共享连接尚未就绪，请从“启动共享 Codex”入口启动桌面应用；任务尚未提交'),{code:'DESKTOP_NOT_CONNECTED',notSubmitted:true});
+export const desktopUnavailable=()=>Object.assign(new Error('桌面共享连接尚未就绪，请在控制台点击“打开并检查 Codex”；任务尚未提交'),{code:'DESKTOP_NOT_CONNECTED',notSubmitted:true});
 
 // Call only while holding the private broker startup lock. A forced shutdown
 // can leave a Unix socket inode behind; never remove a live or foreign socket.
