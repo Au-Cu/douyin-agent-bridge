@@ -63,5 +63,12 @@ test('group rename follows verified identity and preserves preferences and revis
  for(const bad of [{selfUid:'other'},{chatKey:'B'},{displayName:'123456789012345'},{type:'single'}])ctx.syncGroupName({...group,displayName:'new',...bad});
  assert.equal(ctx.get(),group);
  ctx.syncGroupName({...group,displayName:'new(7)'});
- assert.deepEqual(ctx.get(),{...group,displayName:'new'});
+ assert.deepEqual(ctx.get(),{...group,displayName:'new',memberCount:7});
+ ctx.syncGroupName({...group,displayName:'new（8）'});
+ assert.deepEqual(ctx.get(),{...group,displayName:'new',memberCount:8});
+ const before=ctx.get();
+ ctx.syncGroupName({...group,displayName:'new(8)'});
+ assert.equal(ctx.get(),before);
+ ctx.syncGroupName({...group,displayName:'new'});
+ assert.deepEqual(ctx.get(),{...group,displayName:'new',memberCount:null});
 });

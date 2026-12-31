@@ -19,6 +19,12 @@ export const sameChat=matchesPeer;
 export function acceptsChatMessage(message,chat,since){
   return chat.enabled&&chat.mode==='chat'&&message.direction==='in'&&message.conversation===chat.chatKey&&message.sender&&message.sender!==chat.selfUid&&message.created>0&&message.created>=Math.max(since,chat.enabledAt||0,chat.replyModeChangedAt||0,chat.contextReset?.at||0,chat.deliveryResumedAt||0)-1500&&['text','video'].includes(message.kind)&&(chat.type==='group'?!!chat.selfUid&&(chat.groupReplyMode==='all'||Array.isArray(message.mentionedUids)&&message.mentionedUids.includes(chat.selfUid)):message.sender===chat.peerUid);
 }
+function groupHeader(title){
+  const raw=String(title||'').trim();
+  const suffix=raw.match(/(?:\(([1-9]\d{0,5})\)|（([1-9]\d{0,5})）)$/);
+  return {displayName:raw.slice(0,suffix?.index).trim().slice(0,150),memberCount:suffix?Number(suffix[1]||suffix[2]):null};
+}
+
 export class Chats {
   constructor({store,adapter,sandbox,preferences,account,canChangeAgent=()=>true}){
     Object.assign(this,{store,adapter,sandbox,preferences,account,canChangeAgent});this.running=new Map();this.controllers=new Map();this.resetting=new Set();this.scanning=false;this.cursor=0;this.armedAt=0;this.observations=new Map();
@@ -94,7 +100,7 @@ export class Chats {
       }
       this.endSelection();return entry;
     }
-    const revision=randomUUID(),entry={chatKey:peer.chatKey,...(peer.platformChatKey?{platformChatKey:peer.platformChatKey}:{}),peerUid:peer.peerUid,displayName:String(peer.displayName||'抖音聊天').slice(0,150),type:peer.type,selfUid:peer.selfUid||'',deliveryPaused:old?.deliveryPaused===true,deliveryPauseReason:old?.deliveryPauseReason||'',deliveryResumedAt:old?.deliveryResumedAt||0,contextReset:old?.contextReset,legacy:!!peer.legacy,mode,enabled,...videoSettings,groupReplyMode:replyMode,enabledAt:enabled?Date.now():old?.enabledAt||0,revision};
+    const revision=randomUUID(),entry={chatKey:peer.chatKey,...(peer.platformChatKey?{platformChatKey:peer.platformChatKey}:{}),peerUid:peer.peerUid,...(peer.type==='group'?(observed?.value?groupHeader(peer.displayName||'抖音聊天'):{displayName:peer.displayName,memberCount:peer.memberCount??null}):{displayName:String(peer.displayName||'抖音聊天').slice(0,150)}),type:peer.type,selfUid:peer.selfUid||'',deliveryPaused:old?.deliveryPaused===true,deliveryPauseReason:old?.deliveryPauseReason||'',deliveryResumedAt:old?.deliveryResumedAt||0,contextReset:old?.contextReset,legacy:!!peer.legacy,mode,enabled,...videoSettings,groupReplyMode:replyMode,enabledAt:enabled?Date.now():old?.enabledAt||0,revision};
     if(observed)for(const id of observed.seen)this.seen(entry.chatKey,id);
     const list=this.store.config.aiChats.filter(c=>c.chatKey!==entry.chatKey);this.store.saveConfig({aiChats:[...list,entry]});
     this.controllers.get(entry.chatKey)?.abort();this.controllers.delete(entry.chatKey);
@@ -202,10 +208,10 @@ export class Chats {
     if(peer?.type!=='group'||!peer.selfUid||!peer.chatKey)return;
     const current=this.get(peer.chatKey);
     if(!current||!sameChat(peer,current))return;
-    const name=String(peer.displayName||'').trim().replace(/\s*\(\d+\)$/,'').trim().slice(0,150);
-    if(!name||name===current.displayName||name===peer.chatKey||name===peer.peerUid||/^\d{12,}$/.test(name))return;
+    const {displayName:name,memberCount}=groupHeader(peer.displayName);
+    if(!name||(name===current.displayName&&memberCount===current.memberCount)||name===peer.chatKey||name===peer.peerUid||/^\d{12,}$/.test(name))return;
     this.store.saveConfig({aiChats:this.store.config.aiChats.map(c=>
-      c.chatKey===current.chatKey&&c.selfUid===peer.selfUid?{...c,displayName:name}:c)});
+      c.chatKey===current.chatKey&&c.selfUid===peer.selfUid?{...c,displayName:name,memberCount}:c)});
   }
   async scan(){
     if(!this.store.config.enabled||!this.armedAt||this.scanning||this.adapter.selecting)return;const bots=this.bots();if(!bots.length)return;const chat=bots[this.cursor++%bots.length];this.scanning=true;

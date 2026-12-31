@@ -74,13 +74,14 @@ function renderChatDirectory(data,owner){
   const search=$('chatSearch').value.trim().toLocaleLowerCase();
   const row=(route,title,description)=>'<a class="conversation-row" data-ui-key="chat-nav:'+escape(route)+'" href="#chats/'+escape(route)+'" '+((route===destination||route.startsWith('peer/')&&selected?.chatKey===decodeURIComponent(route.slice(5))&&destination!=='agent')?'aria-current="true"':'')+'><strong>'+escape(title)+'</strong><small>'+escape(description)+'</small></a>';
   const visible=ordinary.filter(c=>c.displayName.toLocaleLowerCase().includes(search));
+  const chatTitle=c=>c?.type==='group'?c.displayName+' · '+(c.memberCount?c.memberCount+' 人':'人数待核实'):c?.displayName;
   const matchesAgent=!search||owner?.displayName?.toLocaleLowerCase().includes(search)||'个人 agent 自聊'.includes(search);
   updateHTML($('chatDirectory'),(matchesAgent?row('agent','个人 Agent',binding?modeName(mode)+' · '+binding.displayName:'尚未绑定'):'')+
-    '<p class="section-caption">普通聊天</p>'+visible.map(c=>row('peer/'+encodeURIComponent(c.chatKey),c.displayName,(c.type==='group'?'群聊':'单聊')+' · '+(c.enabled?(c.deliveryPaused?'回复已暂停':'已启用'):'已停用'))).join('')+
+    '<p class="section-caption">普通聊天</p>'+visible.map(c=>row('peer/'+encodeURIComponent(c.chatKey),chatTitle(c),(c.type==='group'?'群聊':'单聊')+' · '+(c.enabled?(c.deliveryPaused?'回复已暂停':'已启用'):'已停用'))).join('')+
     (visible.length?'':'<p class="empty">'+(search?'没有匹配的聊天':data.accountVerified===false?(state.runtime.browserLoggedIn?'请打开当前账号发过消息的私信或群聊，核验身份后恢复普通聊天。':'登录抖音后会显示该账号的普通聊天。'):'尚未配置普通聊天')+'</p>'));
   const pane=selected||ownerIsAgent?'detail':destination==='add'?'add':'empty';
   for(const el of view.querySelectorAll('[data-chat-pane]'))el.hidden=el.dataset.chatPane!==pane;
-  $('conversationTitle').textContent=(ownerIsAgent?'个人 Agent':selected?.displayName)||({add:'添加聊天',empty:'选择会话'})[pane];
+  $('conversationTitle').textContent=(ownerIsAgent?'个人 Agent':chatTitle(selected))||({add:'添加聊天',empty:'选择会话'})[pane];
   $('conversationDescription').textContent=ownerIsAgent?(selected?modeName(mode)+' · '+binding.displayName:'前往「添加聊天」绑定个人 Agent。'):selected?(selected.type==='group'?'群聊':'单聊')+' · 普通聊天 AI · 仅回复':({empty:'左侧目录包含个人 Agent、单聊和群聊。',add:'从抖音窗口核验身份后启用。'})[pane];
   const showSettings=location.hash.endsWith('/settings')||ownerIsAgent&&!selected;
   const destinationPath=ownerIsAgent?'agent':'peer/'+encodeURIComponent(selected?.chatKey||'');

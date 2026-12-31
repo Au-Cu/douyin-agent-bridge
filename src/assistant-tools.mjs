@@ -50,7 +50,7 @@ export function queryAssistant(db,root,tool,input='',runtime={},now=Date.now()){
       const cfg=JSON.parse(db.prepare("SELECT value FROM app_settings WHERE key='config'").get()?.value||'{}');
       const trends=query('trends');
       return (cfg.aiChats||[]).flatMap((c,i)=>c.type==='group'&&runtime.visibleGroups?.has(c.chatKey)?
-        [{key:c.chatKey,name:c.displayName,enabled:c.enabled,recommend:c.videoRecommendations===true,paused:c.deliveryPaused===true,
+        [{key:c.chatKey,name:c.displayName,memberCount:c.memberCount??null,enabled:c.enabled,recommend:c.videoRecommendations===true,paused:c.deliveryPaused===true,
           topics:trends.filter(t=>t.group===i+1)}]:[]);
     }
     case 'trends': {
