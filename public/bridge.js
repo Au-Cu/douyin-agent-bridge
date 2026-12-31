@@ -5,7 +5,7 @@ const pages={
  videos:['视频','按标题、口播、摘要或视频编号搜索。','搜索已学视频','/?ui=modern#library','全部资料'],
  history:['知识库','按需求编号查看最近 30 次问答。','输入需求编号','#videos','查找视频'],
  note:['学习笔记','仅显示本机保存的笔记。','','#videos','返回视频'],
- trends:['群聊管理','已开启推荐的群，近七天与前七天的不同视频数。群序号按当前会话配置排列。','','/?ui=modern#chats','管理会话'],
+ trends:['群聊管理','群名随已核验会话更新。推荐主题按最近七天和前七天的视频数比较。','','/?ui=modern#chats','管理会话'],
  health:['运行维护','共享连接仅供旧版派发使用。','','/?ui=modern#settings','系统设置']
 };
 const labels={held:'已暂存',uncertain:'待核实',unavailable:'不可用',failed:'失败',queued:'排队中',blocked:'受阻',done:'已完成',running:'执行中',waiting:'等待中',text:'文字',progress_reaction:'表情',video_ack:'视频回执',sent:'已发送'};
@@ -46,7 +46,7 @@ async function render(reset=false){
  for(const a of document.querySelectorAll('nav a'))a.toggleAttribute('aria-current',a.hash==='#'+tool);
  $('#result').textContent='正在读取…';
  try{
- const res=await fetch('/api/assistant?tool='+tool+'&q='+encodeURIComponent(input.hidden?arg||'':input.value));
+ const res=await fetch('/api/assistant?tool='+(tool==='trends'?'groups':tool)+'&q='+encodeURIComponent(input.hidden?arg||'':input.value));
  const data=await res.json();if(id!==revision)return;
  if(!res.ok)throw Error(data.error);
  $('#result').replaceChildren();
@@ -64,11 +64,17 @@ async function render(reset=false){
  const a=document.createElement('a');a.href='codex://threads/'+r.thread;a.textContent='在 Codex 打开';el.append(a);
  }
  }
- if(tool==='trends')card('群 '+r.group+' · '+r.topic,r.recent+' 条 · 前期 '+r.previous+' 条'+(r.completeWindow?'':' · 观察期不足'));
- if(tool==='inbox'||tool==='unsent')card(r.title||label(r.kind),[date,label(r.status),r.phase,r.excerpt].filter(Boolean).join(' · '));
+ if(tool==='trends')card(r.name,[(r.enabled?(r.paused?'已暂停':'已启用'):'未启用')+' · 每日推荐'+(r.recommend?'已开启':'已关闭'),...r.topics.map(t=>t.topic+' · '+t.recent+' 条 · 前期 '+t.previous+' 条'+(t.completeWindow?'':' · 观察期不足'))].join('\n'),[['群聊设置','/?ui=modern#chats/peer/'+encodeURIComponent(r.key)+'/settings']]);
+ if(tool==='inbox'||tool==='unsent'){
+ const native={active:'执行中',completed:'执行完成',failed:'失败',interrupted:'已中断',unknown:'未核实'};
+ card(r.title||label(r.kind),[date,label(r.status),r.phase,r.excerpt,r.native&&'Codex 回合 '+native[r.native]].filter(Boolean).join(' · '),r.link?[['在 Codex 打开',r.link]]:[]);
+ }
  }
  if(!data.length)$('#result').textContent='当前范围没有匹配记录';
  }catch(e){if(id===revision)$('#result').textContent=e.message}
 }
 $('form').onsubmit=e=>{e.preventDefault();render()};
 window.onhashchange=()=>render(true);render(true);
+setInterval(()=>{
+ if(!document.hidden&&['','#inbox','#health','#trends'].includes(location.hash)&&!$('#result').contains(document.activeElement)&&!window.getSelection()?.toString())render();
+},30000);

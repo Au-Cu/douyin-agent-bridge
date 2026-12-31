@@ -54,3 +54,14 @@ test('scheduled search shares only its topic and discards results if disabled wh
     assert.equal(enqueueCount,0);
   }finally{db.close();}
 });
+
+test('group rename follows verified identity and preserves preferences and revision',()=>{
+ const group={chatKey:'A',peerUid:'group:A',type:'group',selfUid:'12345',revision:'r',displayName:'old',videoRecommendations:true};
+ const ctx=Object.create(Chats.prototype);
+ ctx.store={config:{aiChats:[group]},saveConfig(p){Object.assign(this.config,p)}};
+ ctx.get=()=>ctx.store.config.aiChats[0];
+ for(const bad of [{selfUid:'other'},{chatKey:'B'},{displayName:'123456789012345'},{type:'single'}])ctx.syncGroupName({...group,displayName:'new',...bad});
+ assert.equal(ctx.get(),group);
+ ctx.syncGroupName({...group,displayName:'new(7)'});
+ assert.deepEqual(ctx.get(),{...group,displayName:'new'});
+});

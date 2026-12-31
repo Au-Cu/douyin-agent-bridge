@@ -114,7 +114,7 @@ export function scanConversation() {
   const ownIds=[...new Set(messages.filter(m=>m.direction==='out').map(m=>m.sender))],selfUid=ownIds.length===1?ownIds[0]:'';
   // A single-chat participant pair verifies self-chat independently of its title.
   const selfChat=type==='single'&&!!selfUid&&messages.every(m=>m.conversation===chatKey&&m.sender===selfUid)&&messages.some(m=>m.selfPair===selfUid);
-  const peer=current?{chatKey:chatKey||'peer:'+current.sender,peerUid:type==='group'?'group:'+chatKey:selfChat?selfUid:last?.sender||'',displayName:clean(title?.textContent)||last?.sender||chatKey,type,selfUid,...(selfChat?{selfChat:true}:{})}:null;
+  const peer=current?{chatKey:chatKey||'peer:'+current.sender,peerUid:type==='group'?'group:'+chatKey:selfChat?selfUid:last?.sender||'',displayName:clean(title?.textContent)||(type==='group'?chatKey:last?.sender||chatKey),type,selfUid,...(selfChat?{selfChat:true}:{})}:null;
   const bodyText=clean(document.body.innerText);
   const visibleLoginControl=[...document.querySelectorAll('button,a,[role="button"]')].some(e=>e.getClientRects().length&&/^登录$/.test(clean(e.textContent)));
   const loginRequired=!messages.length&&(visibleLoginControl||((location.pathname==='/'||location.pathname==='/jingxuan')?/扫码登录|验证码登录/.test(bodyText):/扫码登录|登录后.*消息|验证码登录|登录抖音|登录后查看/.test(bodyText)));
@@ -599,6 +599,11 @@ export class DouyinAdapter {
           if(!/element is not stable/.test(error.message)||frame.parentFrame())throw error;
           moving=true;
         }
+        // A trial can sample two equal frames at the turning point of a looping animation.
+        // The existing pointer guard still rejects a mismatched target.
+        if(!moving&&!frame.parentFrame())moving=await option.evaluate(el=>el.getAnimations().some(a=>
+          a.playState==='running'&&a.effect?.getTiming().iterations===Infinity&&
+          a.effect.getKeyframes().some(k=>k.transform||k.translate)));
         checkWork();submitted=true;
         await option.click({position,force:moving,timeout:1000});
       }finally{

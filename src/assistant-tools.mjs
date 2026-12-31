@@ -29,20 +29,30 @@ export function queryAssistant(db,root,tool,input='',runtime={},now=Date.now()){
       return {video:q,note:note.slice(0,48000),truncated:note.length>48000};
     }
     case 'health':
-      return {service:'unknown',...runtime,unresolved:rows("SELECT kind,status,count(*) count FROM outbox WHERE status NOT IN ('sent','superseded') GROUP BY kind,status")};
+      return {service:'unknown',...runtime,turns:undefined,unresolved:rows("SELECT kind,status,count(*) count FROM outbox WHERE status NOT IN ('sent','superseded') GROUP BY kind,status")};
     case 'unsent':
       return rows(`SELECT kind,status,created,CASE WHEN kind='text' THEN substr(body,1,120) END excerpt
         FROM outbox WHERE status NOT IN ('sent','superseded') ORDER BY kind='text' DESC,status='uncertain' DESC,created DESC LIMIT 100`);
     case 'inbox':
-      return rows(`SELECT o.number,o.kind,o.title,o.phase,o.status,o.changed FROM operations o
+      return rows(`SELECT o.number,o.kind,o.title,o.phase,o.status,o.changed,o.thread,o.turn FROM operations o
         LEFT JOIN archive_records a ON a.kind='task' AND a.id=o.id
-        WHERE coalesce(a.archived,0)=0 AND o.status<>'merged' ORDER BY o.changed DESC LIMIT 40`);
+        WHERE coalesce(a.archived,0)=0 AND o.status<>'merged' ORDER BY o.changed DESC LIMIT 40`).map(({thread,turn,...row})=>({
+          ...row,link:/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(thread)?'codex://threads/'+thread:null,
+          native:runtime.turns?.get(thread+'|'+turn)?.state
+        }));
     case 'projects':
       return rows(`SELECT t.alias,t.status,t.thread,t.created,o.number,o.phase,o.changed,o.title
         FROM tasks t LEFT JOIN operations o ON o.id=json_extract(t.context,'$.operationId')
         LEFT JOIN archive_records a ON a.kind='task' AND a.id=o.id
         WHERE coalesce(a.archived,0)=0 ORDER BY coalesce(o.changed,t.created) DESC LIMIT 60`)
         .map(({thread,...r})=>({...r,link:/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(thread)?'codex://threads/'+thread:null}));
+    case 'groups': {
+      const cfg=JSON.parse(db.prepare("SELECT value FROM app_settings WHERE key='config'").get()?.value||'{}');
+      const trends=query('trends');
+      return (cfg.aiChats||[]).flatMap((c,i)=>c.type==='group'&&runtime.visibleGroups?.has(c.chatKey)?
+        [{key:c.chatKey,name:c.displayName,enabled:c.enabled,recommend:c.videoRecommendations===true,paused:c.deliveryPaused===true,
+          topics:trends.filter(t=>t.group===i+1)}]:[]);
+    }
     case 'trends': {
       const config=JSON.parse(db.prepare("SELECT value FROM app_settings WHERE key='config'").get()?.value||'{}');
       const week=7*86400000;

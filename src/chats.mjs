@@ -104,7 +104,7 @@ export class Chats {
   }
   arm(since=Date.now()){this.armedAt=since;}
   seen(peer,id){return this.store.db.prepare('INSERT OR IGNORE INTO bot_seen VALUES(?,?,?)').run(peer,id,Date.now()).changes>0;}
-  async baseline({resumeSince}={}){for(const chat of this.bots()){try{const scan=await this.adapter.scanPeer(chat);if(!sameChat(scan.peer,chat))throw new Error('普通聊天身份未通过核验，请重新读取该聊天');for(const m of scan.messages)if(resumeSince===undefined||m.created<resumeSince-1500)this.seen(chat.chatKey,m.id);}catch(e){this.warn(chat,'此聊天暂未恢复，其他聊天继续监听：'+e.message);}}}
+  async baseline({resumeSince}={}){for(const chat of this.bots()){try{const scan=await this.adapter.scanPeer(chat);if(!sameChat(scan.peer,chat))throw new Error('普通聊天身份未通过核验，请重新读取该聊天');this.syncGroupName(scan.peer);for(const m of scan.messages)if(resumeSince===undefined||m.created<resumeSince-1500)this.seen(chat.chatKey,m.id);}catch(e){this.warn(chat,'此聊天暂未恢复，其他聊天继续监听：'+e.message);}}}
   controller(chat){let c=this.controllers.get(chat.chatKey);if(!c||c.signal.aborted){c=new AbortController();this.controllers.set(chat.chatKey,c);}return c;}
   fenceContext(peer){
     const old=this.get(peer);if(!old||old.type!=='group'||old.mode!=='chat')throw new Error('只能清空已配置的普通群聊');
@@ -198,9 +198,19 @@ export class Chats {
     for(const m of scan.messages)if(this.ingest(chat,m,{since,recover:true}))recovered++;
     return {recovered};
   }
+  syncGroupName(peer){
+    if(peer?.type!=='group'||!peer.selfUid||!peer.chatKey)return;
+    const current=this.get(peer.chatKey);
+    if(!current||!sameChat(peer,current))return;
+    const name=String(peer.displayName||'').trim().replace(/\s*\(\d+\)$/,'').trim().slice(0,150);
+    if(!name||name===current.displayName||name===peer.chatKey||name===peer.peerUid||/^\d{12,}$/.test(name))return;
+    this.store.saveConfig({aiChats:this.store.config.aiChats.map(c=>
+      c.chatKey===current.chatKey&&c.selfUid===peer.selfUid?{...c,displayName:name}:c)});
+  }
   async scan(){
     if(!this.store.config.enabled||!this.armedAt||this.scanning||this.adapter.selecting)return;const bots=this.bots();if(!bots.length)return;const chat=bots[this.cursor++%bots.length];this.scanning=true;
     try{const scan=await this.adapter.scanPeer(chat,{background:true});if(!scan){this.checkRecommendations(chat,[]);return;}if(!sameChat(scan.peer,chat)){this.warn(chat,'聊天身份、类型或助手账号不一致，普通聊天保持暂停');return;}this.deliveryReview?.observe(scan);
+    this.syncGroupName(scan.peer);
     this.checkRecommendations(chat,scan.messages);
     for(const m of [...scan.messages].sort((a,b)=>a.created-b.created)){
       this.ingest(chat,m);

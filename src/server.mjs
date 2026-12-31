@@ -1,3 +1,4 @@
+import {nativeTurnState} from './native-turn-state.mjs';
 import {queryAssistant} from './assistant-tools.mjs';
 import http from 'node:http';
 import {spawn} from 'node:child_process';
@@ -108,6 +109,27 @@ const json=(res,value,status=200)=>{res.writeHead(status,{'Content-Type':'applic
 async function readAlbum(item){
   try{const metadata=JSON.parse(await readFile(join(dirname(item.path),'metadata.json'),'utf8'));return metadata.kind==='album'?metadata:null;}catch{return null;}
 }
+const observedTurns=new Map();
+let syncing=false;
+async function syncNativeTurns(){
+  if(syncing||closing||!personalLocalCodex.ready)return;
+  syncing=true;
+  try{
+    const activeRows=store.db.prepare(`SELECT DISTINCT o.thread,o.turn FROM operations o
+      LEFT JOIN archive_records a ON a.kind='task' AND a.id=o.id
+      WHERE o.submitted=1 AND o.turn<>'' AND o.status IN ('running','uncertain','waiting')
+      AND coalesce(a.archived,0)=0 ORDER BY o.changed DESC LIMIT 40`).all();
+    const keys=new Set(activeRows.map(r=>r.thread+'|'+r.turn));
+    for(const key of observedTurns.keys())if(!keys.has(key))observedTurns.delete(key);
+    for(const {thread,turn} of activeRows){
+      if(closing||!personalLocalCodex.threadUrl(thread))continue;
+      const key=thread+'|'+turn;
+      let state='unknown';
+      try{state=(await nativeTurnState(personalLocalCodex,thread,turn,4000)).state;}catch{}
+      observedTurns.set(key,{state,at:Date.now()});
+    }
+  }finally{syncing=false;}
+}
 const server=http.createServer(async(req,res)=>{
   try {
     if(!['127.0.0.1:'+port,'localhost:'+port].includes(req.headers.host))return json(res,{error:'无效 Host'},403);
@@ -117,7 +139,8 @@ const server=http.createServer(async(req,res)=>{
       if(req.headers.origin&&req.headers.origin!==origin)return json(res,{error:'来源校验失败'},403);
       if(req.method==='GET'&&path==='/api/instance')return json(res,{app:'douyin-codex-bridge',version:JSON.parse(await readFile(join(project,'package.json'),'utf8')).version,projectRoot:project,dataRoot,port});
       if(req.method==='GET'&&path==='/api/assistant'){
-        const runtime={service:'online',adapter:adapter.status,listening:!!store.config.enabled,authenticated:codex.authState?.status==='ready',shared:!!desktopCodex.ready};
+        const runtime={turns:observedTurns,service:'online',adapter:adapter.status,listening:!!store.config.enabled,authenticated:codex.authState?.status==='ready',shared:!!desktopCodex.ready};
+        if(url.searchParams.get('tool')==='groups')runtime.visibleGroups=new Set(chats.list().map(c=>c.chatKey));
         return json(res,queryAssistant(store.db,dataRoot,url.searchParams.get('tool'),url.searchParams.get('q')||'',runtime));
       }
       if(req.method==='GET'&&path==='/api/state'){
@@ -411,6 +434,8 @@ const server=http.createServer(async(req,res)=>{
 server.listen(port,'127.0.0.1',()=>{console.log('抖音 Agent Bridge 控制台：'+origin);log('控制台已启动，正在恢复本机连接');store.backup().catch(()=>log('状态快照暂未完成，请检查磁盘空间','attention'));});
 server.on('error',e=>{console.error(e.code==='EADDRINUSE'?'控制台端口已被占用，请打开 '+origin:e.message);process.exitCode=1;clearInterval(statusTimer);engine.stop();codex.close();});
 engine.start();codex.startAuthWatcher();
+const nativeTimer=setInterval(()=>syncNativeTurns().catch(()=>observedTurns.clear()),30000);
+nativeTimer.unref();
 let retentionWork=Promise.resolve();const retentionTimer=setInterval(()=>{retentionWork=Promise.allSettled([retention.run().catch(()=>log('归档保留策略检查失败，记录已保留','attention')),chatSessions.reconcileUncertain()]);},60000);
 const codexReady=codex.connect().then(async()=>{await conversations.ensureLegacy();log('本机 '+(active==='dsh'?'DeepSeek Harness':'Codex')+' 已连接');}).catch(e=>log('助手连接失败：'+e.message,'error'));
 if(!store.config.douyinRebindRequired&&(store.config.owner||chats.all().some(c=>c.mode==='chat'&&c.enabled))&&existsSync(profilePath))adapter.open(store.config.owner).then(async()=>{
@@ -428,5 +453,5 @@ const statusTimer=setInterval(()=>{
   }).catch(()=>{});
 },2000);
 const backupTimer=setInterval(()=>store.backup().catch(()=>log('自动状态快照暂未完成','attention')),30*60000);backupTimer.unref();
-async function shutdown(){if(closing)return;closing=true;clearInterval(statusTimer);clearInterval(backupTimer);clearInterval(retentionTimer);retention.closing=true;deliveryReview.closing=true;chatSessions.closing=true;await Promise.allSettled([retentionWork,deliveryReview.batchWork]);engine.stop();chats.stop();await Promise.allSettled([codex.close(),taskCodex.close(),localCodex.close(),chatSandbox.close()]);await codeSandbox.close();await Promise.allSettled([...engine.interrupts.requests.values(),...chats.running.values(),...engine.memoryUpdates]);await adapter.close();if(store.backingUp)await store.backingUp.catch(()=>{});await store.backup().catch(()=>{});server.close(()=>{store.close();process.exit(0);});}
+async function shutdown(){if(closing)return;closing=true;clearInterval(nativeTimer);clearInterval(statusTimer);clearInterval(backupTimer);clearInterval(retentionTimer);retention.closing=true;deliveryReview.closing=true;chatSessions.closing=true;await Promise.allSettled([retentionWork,deliveryReview.batchWork]);engine.stop();chats.stop();await Promise.allSettled([codex.close(),taskCodex.close(),localCodex.close(),chatSandbox.close()]);await codeSandbox.close();await Promise.allSettled([...engine.interrupts.requests.values(),...chats.running.values(),...engine.memoryUpdates]);await adapter.close();if(store.backingUp)await store.backingUp.catch(()=>{});await store.backup().catch(()=>{});server.close(()=>{store.close();process.exit(0);});}
 process.on('SIGINT',shutdown);process.on('SIGTERM',shutdown);

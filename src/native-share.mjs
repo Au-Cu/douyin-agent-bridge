@@ -26,6 +26,17 @@ export function locateRecipient({peer,mark,submit=false}){
       }
     }
   }
+  // The desktop video share sheet exposes group identity on a React row.
+  for(const el of document.querySelectorAll('div')){
+    if(el.childElementCount||el.textContent.trim()!=='分享'||!el.getClientRects().length)continue;
+    let f=el[Object.keys(el).find(k=>k.startsWith('__reactFiber$'))];
+    for(let i=0;f&&i<9;i++,f=f.return){
+      const u=f.memoizedProps?.user;
+      if(!u)continue;
+      if(u.type===2&&!u.hasShared&&typeof u.conversationShortId==='string'&&u.conversationShortId===peer)found.push(el);
+      break;
+    }
+  }
   if(found.length!==1)return false;
   found[0].setAttribute('data-bridge-forward',mark);
   if(submit)found[0].click();
@@ -60,19 +71,32 @@ export async function shareNative(adapter,owner,video){
       await tab.prepare(params);
     }else{
     tab=await adapter.context.newPage();
-    await tab.goto(url,{waitUntil:'domcontentloaded',timeout:20000});
+    await tab.goto(url,{waitUntil:'domcontentloaded',timeout:35000});
+    await tab.waitForTimeout(4500);
     const valid=()=>{if(tab.url().split(/[?#]/)[0]!==url)throw Error('视频页面已变化');};
     valid();
-    const share=tab.locator('[data-e2e="video-share"]:visible,[data-e2e="video-share-container"]:visible,[aria-label="分享"]:visible');
+    const icon=tab.locator('[data-e2e="video-share-icon-container"]:visible');
+    await tab.locator('[data-e2e="video-share-icon-container"]:visible,[data-e2e="video-share"]:visible,[data-e2e="video-share-container"]:visible,[aria-label="分享"]:visible').first().waitFor({timeout:16000});
+    const share=await icon.count()?icon:tab.locator('[data-e2e="video-share"]:visible,[data-e2e="video-share-container"]:visible,[aria-label="分享"]:visible');
     await share.first().waitFor({timeout:8000});
     if(await share.count()!==1)throw Error('无法唯一定位分享入口');
     checkWork();await share.hover({timeout:2500});
     const {mark}=params;
     const locate=()=>browserRead(tab.evaluate(locateRecipient,params));
+    await share.getByText(/更多/).first().waitFor({state:'visible',timeout:3000}).catch(()=>{});
     await tab.waitForTimeout(500);
     if(!await locate()){
-      valid();checkWork();await share.click({timeout:2500});
-      await tab.waitForFunction(locateRecipient,params,{timeout:5000}).catch(()=>{});
+      valid();checkWork();
+      const more=share.getByText(/更多/);
+      if(await more.count()===1)await more.click({timeout:2500});
+      else await share.click({timeout:2500});
+      await tab.waitForFunction(locateRecipient,params,{timeout:6000}).catch(()=>{});
+      const input=tab.locator('input[placeholder="搜索"]:visible');
+      if(!await locate()&&await input.count()===1&&owner.displayName){
+        const name=owner.displayName.replace(/[(（]\d+[)）]$/,'').trim();
+        if(name)await input.fill(name,{timeout:2000});
+        await tab.waitForFunction(locateRecipient,params,{timeout:3500}).catch(()=>{});
+      }
     }
     if(!await locate())throw Error('未找到唯一匹配的群转发按钮，未发送链接');
     const action=tab.locator('[data-bridge-forward="'+mark+'"]');

@@ -131,6 +131,13 @@ export class SafariDouyinAdapter {
         await sleep(500);
         if(!(await this.tabUrls(win)).includes(target))continue;
         if(!opened)opened=await evaluate(()=>{
+          const icon=document.querySelector('[data-e2e="video-share-icon-container"]');
+          if(icon){
+            const more=[...icon.querySelectorAll('div,span')].find(el=>el.getClientRects().length&&el.childElementCount===0&&/更多/.test(el.textContent));
+            if(more){more.click();return true;}
+            icon.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}));
+            return false;
+          }
           const buttons=[...document.querySelectorAll('[data-e2e="video-share"],[data-e2e="video-share-container"],[aria-label="分享"]')].filter(e=>e.getClientRects().length);
           if(buttons.length!==1)return false;
           buttons[0].click();return true;
