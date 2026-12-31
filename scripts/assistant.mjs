@@ -19,6 +19,10 @@ async function status(db){
     if(!cookie?.startsWith('bridge_session='))return {service:'unknown'};
     const instance=await (await get('/api/instance',cookie)).json();
     if(instance.app!=='douyin-codex-bridge'||resolve(instance.dataRoot)!==resolve(root))return {service:'different instance'};
+    if(['inbox','projects','digest'].includes(tool)){
+      const response=await get('/api/assistant?tool='+tool,cookie);
+      if(response.ok)return {live:await response.json()};
+    }
     const h=await (await get('/api/assistant?tool=health',cookie)).json();
     return {service:'online',adapter:h.adapter,listening:h.listening,authenticated:h.authenticated,shared:h.shared};
   }catch{return {service:'unreachable',port};}
@@ -26,7 +30,7 @@ async function status(db){
 let db;
 try{
   db=new DatabaseSync(join(root,'bridge.sqlite'),{readOnly:true,timeout:2500});
-  const runtime=['digest','health'].includes(tool)?await status(db):{};
+  const runtime=['digest','health','inbox','projects'].includes(tool)?await status(db):{};
   if(tool==='native'){
     const {CodexClient}=await import('../src/codex.mjs');
     const {nativeOverview}=await import('../src/native-overview.mjs');
@@ -35,7 +39,7 @@ try{
     finally{await client.close();}
   }else{
   db.exec('BEGIN');
-  console.log(JSON.stringify(queryAssistant(db,root,tool,args.join(' '),runtime),null,2));
+  console.log(JSON.stringify(runtime.live??queryAssistant(db,root,tool,args.join(' '),runtime),null,2));
   }
 }catch(e){
   console.error(e.code||'查询失败',e.code?'请检查本机 Bridge 数据目录和版本':e.message);

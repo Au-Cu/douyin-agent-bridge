@@ -52,6 +52,7 @@ async function render(reset=false){
  $('#result').replaceChildren();
  if(tool==='health'){
  card(data.listening?'已开启监听':'监听关闭','抖音连接 '+data.adapter+' · Codex '+(data.authenticated?'已认证':'待检查')+' · 共享连接'+(data.shared?'已建立':'未建立'),[['核对回执','#unsent']]);
+ for(const w of data.writerWaits||[])card('任务 '+w.number+' · 尚未提交',w.paused?'会话写入受阻，已暂停。请在原会话核实后再决定是否继续。':'正在等待会话空闲，下次检查 '+new Date(w.next_attempt).toLocaleTimeString(),[['查看任务','/?ui=modern#workbench']]);
  for(const r of data.unresolved)card(label(r.kind),label(r.status)+' · '+r.count);return;
  }
  if(tool==='note')return card(data.video,data.note+(data.truncated?'\n内容过长，已截取':''));
@@ -67,7 +68,7 @@ async function render(reset=false){
  if(tool==='trends')card(r.name+' · '+(r.memberCount?r.memberCount+' 人':'人数待核实'),[(r.enabled?(r.paused?'已暂停':'已启用'):'未启用')+' · 每日推荐'+(r.recommend?'已开启':'已关闭'),...r.topics.map(t=>t.topic+' · '+t.recent+' 条 · 前期 '+t.previous+' 条'+(t.completeWindow?'':' · 观察期不足'))].join('\n'),[['群聊设置','/?ui=modern#chats/peer/'+encodeURIComponent(r.key)+'/settings']]);
  if(tool==='inbox'||tool==='unsent'){
  const native={active:'执行中',completed:'执行完成',failed:'失败',interrupted:'已中断',unknown:'未核实'};
- card(r.title||label(r.kind),[date,label(r.status),r.phase,r.excerpt,r.native&&'Codex 回合 '+native[r.native]].filter(Boolean).join(' · '),r.link?[['在 Codex 打开',r.link]]:[]);
+ card(r.title||label(r.kind),[date,label(r.status),r.phase,r.excerpt,r.native&&'Codex 回合 '+native[r.native],r.nativeCheckedAt&&'核对于 '+new Date(r.nativeCheckedAt).toLocaleString()].filter(Boolean).join(' · '),r.link?[['在 Codex 打开',r.link]]:[]);
  }
  }
  if(!data.length)$('#result').textContent='当前范围没有匹配记录';

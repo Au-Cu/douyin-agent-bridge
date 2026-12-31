@@ -17,6 +17,13 @@
     const select = document.getElementById('uiLayoutChoice');
     if (!select) return;
     select.value = current;
+    const home=document.createElement('a');
+    home.href='/bridge.html#inbox';
+    home.textContent='收件箱';
+    home.addEventListener('click',event=>{
+      if(!window.dispatchEvent(new Event('bridge-layout-change',{cancelable:true})))event.preventDefault();
+    });
+    select.parentElement.after(home);
     select.addEventListener('change', () => {
       const next = select.value;
       if (!valid(next) || next === current) return;

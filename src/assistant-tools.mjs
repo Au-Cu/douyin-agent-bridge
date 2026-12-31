@@ -6,6 +6,10 @@ export function queryAssistant(db,root,tool,input='',runtime={},now=Date.now()){
   const q=String(input).trim().slice(0,160);
   const rows=(sql,...args)=>db.prepare(sql).all(...args);
   const query=(name,key='')=>queryAssistant(db,root,name,key,runtime,now);
+  const observation=(thread,turn)=>{
+    const item=runtime.turns?.get(thread+'|'+turn);
+    return item?{native:now-item.at>120000?'unknown':item.state,nativeCheckedAt:item.at}:{};
+  };
   const start=new Date(now); start.setHours(0,0,0,0);
   switch(tool){
     case 'videos':
@@ -29,7 +33,9 @@ export function queryAssistant(db,root,tool,input='',runtime={},now=Date.now()){
       return {video:q,note:note.slice(0,48000),truncated:note.length>48000};
     }
     case 'health':
-      return {service:'unknown',...runtime,turns:undefined,unresolved:rows("SELECT kind,status,count(*) count FROM outbox WHERE status NOT IN ('sent','superseded') GROUP BY kind,status")};
+      return {service:'unknown',...runtime,turns:undefined,writerWaits:rows(`SELECT o.number,w.paused,w.attempts,w.next_attempt FROM task_waits w
+        JOIN operations o ON o.id=w.operation_id WHERE o.submitted=0 AND w.attempts>0
+        AND o.status NOT IN ('done','cancelled','failed') ORDER BY w.since LIMIT 40`),unresolved:rows("SELECT kind,status,count(*) count FROM outbox WHERE status NOT IN ('sent','superseded') GROUP BY kind,status")};
     case 'unsent':
       return rows(`SELECT kind,status,created,CASE WHEN kind='text' THEN substr(body,1,120) END excerpt
         FROM outbox WHERE status NOT IN ('sent','superseded') ORDER BY kind='text' DESC,status='uncertain' DESC,created DESC LIMIT 100`);
@@ -38,14 +44,14 @@ export function queryAssistant(db,root,tool,input='',runtime={},now=Date.now()){
         LEFT JOIN archive_records a ON a.kind='task' AND a.id=o.id
         WHERE coalesce(a.archived,0)=0 AND o.status<>'merged' ORDER BY o.changed DESC LIMIT 40`).map(({thread,turn,...row})=>({
           ...row,link:/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(thread)?'codex://threads/'+thread:null,
-          native:runtime.turns?.get(thread+'|'+turn)?.state
+          ...observation(thread,turn)
         }));
     case 'projects':
-      return rows(`SELECT t.alias,t.status,t.thread,t.created,o.number,o.phase,o.changed,o.title
+      return rows(`SELECT t.alias,t.status,t.thread,t.turn,t.created,o.number,o.phase,o.changed,o.title
         FROM tasks t LEFT JOIN operations o ON o.id=json_extract(t.context,'$.operationId')
         LEFT JOIN archive_records a ON a.kind='task' AND a.id=o.id
         WHERE coalesce(a.archived,0)=0 ORDER BY coalesce(o.changed,t.created) DESC LIMIT 60`)
-        .map(({thread,...r})=>({...r,link:/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(thread)?'codex://threads/'+thread:null}));
+        .map(({thread,turn,...r})=>({...r,...observation(thread,turn),link:/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(thread)?'codex://threads/'+thread:null}));
     case 'groups': {
       const cfg=JSON.parse(db.prepare("SELECT value FROM app_settings WHERE key='config'").get()?.value||'{}');
       const trends=query('trends');

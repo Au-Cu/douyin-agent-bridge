@@ -32,6 +32,12 @@ test('assistant tools use existing private records without mutating, expose aggr
  db.exec('PRAGMA query_only=OFF');
  s.saveConfig({aiChats:[]});assert.deepEqual(q('trends'),[]);
  db.prepare("INSERT INTO tasks(id,thread,status,turn,created) VALUES('a','t','uncertain','exact',?)").run(now);
+ const turns=new Map([['t|exact',{state:'completed',at:now}]]);
+ const view=(time)=>queryAssistant(db,'','projects','',{turns},time)[0];
+ assert.equal(view(now).native,'completed');
+ assert.equal(view(now).status,'uncertain');
+ assert.equal(view(now+120001).native,'unknown');
+ assert.equal(view(now).turn,undefined);
  const client={threads:async()=>[{id:'t'}],threadUrl:()=> 'link',request:async method=>{
  assert.equal(method,'thread/read');return {thread:{id:'t',turns:[{id:'other',status:'completed'}]}}}};
  assert.equal((await nativeOverview(client,db))[0].matchedTurn,'unknown');

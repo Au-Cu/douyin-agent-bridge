@@ -110,7 +110,7 @@ async function readAlbum(item){
   try{const metadata=JSON.parse(await readFile(join(dirname(item.path),'metadata.json'),'utf8'));return metadata.kind==='album'?metadata:null;}catch{return null;}
 }
 const observedTurns=new Map();
-let syncing=false;
+let syncing=false,turnCursor=0;
 async function syncNativeTurns(){
   if(syncing||closing||!personalLocalCodex.ready)return;
   syncing=true;
@@ -118,10 +118,18 @@ async function syncNativeTurns(){
     const activeRows=store.db.prepare(`SELECT DISTINCT o.thread,o.turn FROM operations o
       LEFT JOIN archive_records a ON a.kind='task' AND a.id=o.id
       WHERE o.submitted=1 AND o.turn<>'' AND o.status IN ('running','uncertain','waiting')
-      AND coalesce(a.archived,0)=0 ORDER BY o.changed DESC LIMIT 40`).all();
+      AND coalesce(a.archived,0)=0
+      UNION SELECT t.thread,t.turn FROM tasks t
+      LEFT JOIN archive_records a ON a.kind='task' AND a.id=json_extract(t.context,'$.operationId')
+      WHERE t.turn<>'' AND t.status IN ('running','uncertain','waiting')
+      AND coalesce(a.archived,0)=0 ORDER BY 1,2`).all().filter(r=>personalLocalCodex.threadUrl(r.thread));
     const keys=new Set(activeRows.map(r=>r.thread+'|'+r.turn));
     for(const key of observedTurns.keys())if(!keys.has(key))observedTurns.delete(key);
-    for(const {thread,turn} of activeRows){
+    // Rotate through every active turn, bounding the number of reads per pass.
+    turnCursor%=activeRows.length||1;
+    const batch=activeRows.slice(turnCursor).concat(activeRows.slice(0,turnCursor)).slice(0,40);
+    for(const {thread,turn} of batch){
+      turnCursor++;
       if(closing||!personalLocalCodex.threadUrl(thread))continue;
       const key=thread+'|'+turn;
       let state='unknown';
