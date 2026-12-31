@@ -11,12 +11,16 @@ const str={type:'string'},strings={type:'array',items:str};
 export const routeSchema=schema({action:{type:'string',enum:['continue','new','recall','clarify']},needId:str,title:str,reason:str,question:str});
 export const memorySchema=schema({title:str,goal:str,constraints:strings,decisions:strings,pending:strings,progress:str});
 const parse=text=>{try{return JSON.parse(text);}catch{throw new Error('需求判断未返回有效结果，暂不执行；可用 /新建 或 /切换 明确指定。');}};
+function assertOpenNeed(need){
+  if(!need)throw new Error('需求不存在');
+  if(need.archived||need.archiveDesired&&need.archiveState!=='done')throw new Error('需求 '+need.number+' 已归档或正在归档，请先 /恢复需求 '+need.number);
+}
 export const tokenEstimate=text=>Buffer.byteLength(String(text||''),'utf8');
 export function validMemory(m){return !!m&&['title','goal','progress'].every(k=>typeof m[k]==='string')&&['constraints','decisions','pending'].every(k=>Array.isArray(m[k])&&m[k].every(s=>typeof s==='string'))&&JSON.stringify(m).length<=6000;}
 
 export class Conversations{
   constructor({store,codex,preferences}){
-    Object.assign(this,{store,codex,preferences});this.needs=new Needs(store);
+    Object.assign(this,{store,codex,preferences});this.needs=new Needs(store);this.threadCreations=new Map();
     codex.on('notification',m=>{if(m.method==='thread/tokenUsage/updated'){const u=m.params.tokenUsage;this.needs.usage(m.params.threadId,Number(u?.last?.totalTokens||0),Number(u?.modelContextWindow||0));}});
   }
   capture(){return {needId:this.store.config.activeNeed,epoch:this.store.config.needEpoch||0,recent:this.needs.recent(null,4).map(r=>({owner:r.owner_text.slice(0,500),assistant:r.reply.slice(0,700)}))};}
@@ -53,11 +57,26 @@ export class Conversations{
   async create(title='新需求',{activate=true}={}){
     checkWork();
     const settings=await (this.preferences.agentWork?.()||this.preferences.work()),n=this.needs.create(String(title||'新需求').slice(0,60));
-    const thread=await this.codex.createCoordinator(coordinatorTools,false,{name:'抖音 · '+n.title,...settings});
-    checkWork();
-    const result=this.needs.bindThread(n.id,thread);if(activate)this.needs.activate(n.id);return result;
+    const result=await this.ensureThread(n,settings);
+    checkWork();if(activate)this.needs.activate(n.id);return result;
   }
-  async switchTo(id){await this.ensureLegacy();const n=this.needs.lookup(id);if(!n.thread)throw new Error('该需求尚未完成会话创建，请重新新建需求。');this.needs.activate(n.id);return n;}
+  async ensureThread(need,settings){
+    need=this.needs.get(need.id);
+    assertOpenNeed(need);
+    if(need.thread?.trim())return need;
+    if(!this.threadCreations.has(need.id)){
+      const creation=(async()=>{
+        const selection=settings??await (this.preferences.agentWork?.()||this.preferences.work());
+        const thread=await this.codex.createCoordinator(coordinatorTools,false,{bridgeOwned:true,name:'抖音 · '+need.title,...selection});
+        if(typeof thread!=='string'||!thread.trim())throw new Error('Codex 会话尚未建立，本轮尚未提交。');
+        assertOpenNeed(this.needs.get(need.id));
+        return this.needs.bindThread(need.id,thread);
+      })().finally(()=>this.threadCreations.delete(need.id));
+      this.threadCreations.set(need.id,creation);
+    }
+    return this.threadCreations.get(need.id);
+  }
+  async switchTo(id){await this.ensureLegacy();const n=await this.ensureThread(this.needs.lookup(id));checkWork();return this.needs.activate(n.id);}
   resolveWaiting(need){
     const waiting=this.store.db.prepare("SELECT * FROM messages WHERE status='waiting_route' AND created>? ORDER BY created DESC LIMIT 1").get(Date.now()-30*60*1000);
     if(waiting){this.needs.saveRoute(waiting.id,need,'recall','用户明确选择需求');this.store.messageStatus(waiting.id,'new');}
@@ -73,9 +92,10 @@ export class Conversations{
         const available=!source.archived&&!(source.archiveDesired&&source.archiveState!=='done');
         const need=available?source:await this.create('参考：'+String(reference.title||source.title).slice(0,45),{activate:false});
         checkWork();for(const id of reference.videoIds||[])this.needs.attach(need.id,id);this.needs.attach(need.id,learned?.id);
-        if((this.store.config.needEpoch||0)===capture.epoch||!this.store.config.activeNeed)this.needs.activate(need.id);
         this.needs.saveRoute(message.id,need,available?'recall':'new','用户直接回复过往反馈，原任务只作为参考');
-        return this.ready(message,need,available?'recall':'new','用户直接回复过往反馈，原任务只作为参考');
+        const route=await this.ready(message,need,available?'recall':'new','用户直接回复过往反馈，原任务只作为参考');
+        checkWork();if((this.store.config.needEpoch||0)===capture.epoch||!this.store.config.activeNeed)this.needs.activate(need.id);
+        return route;
       }
     }
     const candidate=this.needs.get(capture.needId||this.store.config.activeNeed),current=candidate&&!candidate.archived&&!(candidate.archiveDesired&&candidate.archiveState!=='done')?candidate:null,directory=this.needs.directory(message.text||message.title||'');
@@ -98,17 +118,19 @@ export class Conversations{
       if(need&&need.version===0&&!this.needs.knowledge(need.id).length){this.needs.rename(need.id,decision.title||'新需求');need=this.needs.get(need.id);}
       else need=await this.create(decision.title||message.title||'新需求',{activate:false});
     }
-    checkWork();if((this.store.config.needEpoch||0)===capture.epoch||!this.store.config.activeNeed)this.needs.activate(need.id);
     this.needs.attach(need.id,learned?.id);this.needs.saveRoute(message.id,need,decision.action,decision.reason||'');
+    const route=await this.ready(message,need,decision.action,decision.reason);
+    checkWork();if((this.store.config.needEpoch||0)===capture.epoch||!this.store.config.activeNeed)this.needs.activate(need.id);
     this.store.event(`需求路由：${decision.action} → ${need.title.slice(0,40)} (${need.id})`);
-    return this.ready(message,need,decision.action,decision.reason);
+    return route;
   }
   async ready(message,need,action,reason){
-    need=this.needs.get(need.id);
-    if(need.archived||need.archiveDesired&&need.archiveState!=='done')throw new Error('需求 '+need.number+' 已归档或正在归档，请先 /恢复需求 '+need.number);
+    need=await this.ensureThread(need);
+    checkWork();
     const bytes=tokenEstimate(message.text||message.title||'')+1500;
     const budget=Math.min(this.preferences.agentConfig?.().contextBudget??this.store.config.contextBudget,need.model_window?Math.floor(need.model_window*.8):Infinity);
     if(need.context_tokens+bytes>budget)need=await this.rollover(need);
+    if(this.needs.route(message.id)?.thread!==need.thread)this.needs.saveRoute(message.id,need,action,reason);
     this.needs.reserve(message,need);return {needId:need.id,threadId:need.thread,action,reason,memory:need.memory,historyPath:this.needs.history(need.id)};
   }
   async prepareInput(route,input,message){
@@ -129,7 +151,7 @@ export class Conversations{
     need=this.needs.get(need.id);const history=this.needs.history(need.id);
     const references=this.needs.knowledge(need.id,'',1000).map(k=>({id:k.id,title:k.title,path:k.path}));
     const handoff=this.needs.json(need.id,`handoff-${need.seq+1}.json`,{needId:need.id,previousThread:need.thread,memory:need.memory,summaryIncomplete:need.version!==need.summary_version,historyPath:history,legacyHistoryPath:this.needs.root+'/'+need.id+'/legacy-thread.json',references});
-    const thread=await this.codex.createCoordinator(coordinatorTools,false,{harness:threadHarness(need.thread),name:`抖音 · ${need.title} · ${need.seq+1}`,...await (this.preferences.workFor?this.preferences.workFor(need.thread):this.preferences.work())});
+    const thread=await this.codex.createCoordinator(coordinatorTools,false,{bridgeOwned:true,harness:threadHarness(need.thread),name:`抖音 · ${need.title} · ${need.seq+1}`,...await (this.preferences.workFor?this.preferences.workFor(need.thread):this.preferences.work())});
     const next=this.needs.bindThread(need.id,thread,handoff);await this.codex.request('thread/unsubscribe',{threadId:need.thread},5000).catch(()=>{});this.store.event('上下文预算触发交接：'+need.title.slice(0,40));return next;
   }
   context(route){const n=this.needs.get(route.needId),thread=this.store.db.prepare('SELECT handoff FROM need_threads WHERE thread=?').get(n.thread),legacy=join(this.needs.root,n.id,'legacy-thread.json'),hasOperations=this.store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='operations'").get(),requests=hasOperations?this.store.db.prepare("SELECT number,title,status,phase FROM operations WHERE need_id=? AND kind<>'control' AND status<>'merged' AND NOT EXISTS(SELECT 1 FROM archive_records a WHERE a.kind='task' AND a.id=operations.id AND a.archived=1) AND NOT EXISTS(SELECT 1 FROM interruptions i WHERE i.operation_id=operations.id) ORDER BY created DESC,rowid DESC LIMIT 8").all(n.id):[];return {needId:n.id,needNumber:n.number,title:n.title,memory:n.memory,summaryIncomplete:n.version!==n.summary_version,historyPath:route.historyPath,handoffPath:thread?.handoff||undefined,requests,tasks:this.needs.taskState(n.id,8,{activeOnly:true}).map(t=>({...t,result:t.result.slice(0,1000)})),...(existsSync(legacy)?{legacyHistoryPath:legacy,legacySummaryScope:'较早要求请核对完整历史记录'}:{})};}

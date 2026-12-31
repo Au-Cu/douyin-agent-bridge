@@ -1,0 +1,12 @@
+import {readFileSync,writeFileSync,mkdirSync,existsSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+import {homedir} from 'node:os';
+import {join} from 'node:path';
+const dir=join(process.env.CODEX_HOME||join(homedir(),'.codex'),'skills','douyin-bridge');
+const file=join(dir,'SKILL.md');
+const escapePath=s=>s.replaceAll("'","''");
+const template=readFileSync(new URL('./douyin-bridge-skill.md',import.meta.url),'utf8').replace(/^\uFEFF/,'');
+const skill=template.replace('__NODE__',()=>escapePath(process.execPath)).replace('__SCRIPT__',()=>escapePath(fileURLToPath(new URL('./assistant.mjs',import.meta.url))));
+mkdirSync(dir,{recursive:true});
+if(existsSync(file)&&readFileSync(file,'utf8')!==skill&&!process.argv.includes('--replace'))throw Error('已有不同版本的技能，核对后使用 --replace');
+writeFileSync(file,skill);

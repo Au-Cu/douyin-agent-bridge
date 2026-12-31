@@ -1,3 +1,4 @@
+import {queryAssistant} from './assistant-tools.mjs';
 import http from 'node:http';
 import {spawn} from 'node:child_process';
 import {attachVisualProgress} from './visual-progress-view.mjs';
@@ -74,7 +75,7 @@ const visual=new VisualAnalyzer({codex,log,settings:()=>preferences.agentWork()}
 const engine=new BridgeEngine({store,adapter,media,codex,taskCodex,visual,preferences,conversations});
 const deletion=new ArchivedDeletion({store,engine,conversations});
 const codeSandbox=new CodeSandbox({root:store.root}),chatCapabilities=()=>({webSearch:store.config.chatWebSearch,publicTools:true,codeSandbox:store.config.chatCodeSandbox}),chatSandbox=new ChatRuntime({store,sandboxes:{codex:new ChatSandbox({root:store.root,codex:localCodex,log,codeSandbox,capabilities:chatCapabilities}),dsh:new DshChatSandbox({root:store.root,dsh,log,codeSandbox,capabilities:chatCapabilities})}}),chats=new Chats({store,adapter,sandbox:chatSandbox,preferences,account:currentDouyinAccount,canChangeAgent:()=>!engine.busy&&!engine.taskBusy&&!engine.picking&&!engine.scanBusy&&!engine.outboxBusy&&![...engine.interrupts.scopes.values()].some(s=>s.users>0)});engine.chats=chats;
-preferences.chatCatalogProvider=harness=>harness==='dsh'?chatSandbox.catalog(harness):localCodex.models();
+preferences.chatCatalogProvider=harness=>harness==='dsh'?chatSandbox.catalog(harness):personalLocalCodex.models().catch(e=>{if(localCodex===personalLocalCodex)throw e;return localCodex.models();});
 const deliveryReview=new DeliveryReview({store,adapter,engine,chats});engine.deliveryReview=deliveryReview;chats.deliveryReview=deliveryReview;
 const chatSessions=new ChatSessions({store,chats,runtime:chatSandbox});chats.sessions=chatSessions;chats.media=new ChatMedia({store,media,preferences});
 function requireVisibleChatSession(id){
@@ -115,6 +116,10 @@ const server=http.createServer(async(req,res)=>{
       if(!String(req.headers.cookie||'').split(';').some(c=>c.trim()==='bridge_session='+token))return json(res,{error:'请先打开本机控制台'},401);
       if(req.headers.origin&&req.headers.origin!==origin)return json(res,{error:'来源校验失败'},403);
       if(req.method==='GET'&&path==='/api/instance')return json(res,{app:'douyin-codex-bridge',version:JSON.parse(await readFile(join(project,'package.json'),'utf8')).version,projectRoot:project,dataRoot,port});
+      if(req.method==='GET'&&path==='/api/assistant'){
+        const runtime={service:'online',adapter:adapter.status,listening:!!store.config.enabled,authenticated:codex.authState?.status==='ready',shared:!!desktopCodex.ready};
+        return json(res,queryAssistant(store.db,dataRoot,url.searchParams.get('tool'),url.searchParams.get('q')||'',runtime));
+      }
       if(req.method==='GET'&&path==='/api/state'){
         const asrReady=!asrInstalling&&await asrModelReady(store.root);
         const needScope=archiveScope(url.searchParams.get('needs')),knowledgeScope=archiveScope(url.searchParams.get('knowledge')),workScope=archiveScope(url.searchParams.get('work')),status=url.searchParams.get('status')||'all';if(!taskStatuses.has(status))throw new Error('未知任务状态');
@@ -123,6 +128,12 @@ const server=http.createServer(async(req,res)=>{
         const knowledgeView=async k=>{try{const v=await readVisualReport(k);return {...k,visualStatus:v.status,visualCompleted:v.completedSegments,visualTotal:v.totalSegments};}catch{const album=await readAlbum(k);return {...k,visualStatus:album?'album':'legacy'};}};
         const snapshot=store.snapshot();snapshot.config={...visibleSettings(store.config,active),agentBindings:agentBindings(store.config)};snapshot.tasks=snapshot.tasks.map(t=>{const op=engine.progress.get(JSON.parse(t.context||'{}').operationId);return {...t,number:op?.number,title:op?.title};});snapshot.knowledge=await Promise.all(store.knowledgeList({scope:knowledgeScope}).map(knowledgeView));
         const inactive=new Set(chats.inactiveKeys());
+        snapshot.inboxHealth={classifying:!!engine.classifying,retrying:engine.intentRetries?.size||0};
+        snapshot.deliveryQueue={pending:0,sending:0,held:0,uncertain:0};
+        for(const row of store.db.prepare(`SELECT status,count(*) total FROM outbox
+          WHERE kind='text' AND status IN ('pending','sending','held','uncertain')
+          AND (coalesce(json_extract(payload,'$.chatbot'),0)=0 OR peer NOT IN (SELECT value FROM json_each(?)))
+          GROUP BY status`).all(JSON.stringify([...inactive])))snapshot.deliveryQueue[row.status]=row.total;
         snapshot.config.aiChats=snapshot.config.aiChats.filter(c=>!inactive.has(c.chatKey));
         snapshot.outbox=snapshot.outbox.filter(o=>!inactive.has(o.peer)||!JSON.parse(o.payload||'{}').chatbot);
         snapshot.config.conversationOverrides=Object.fromEntries(Object.entries(snapshot.config.conversationOverrides||{}).filter(([key])=>{
@@ -232,6 +243,7 @@ const server=http.createServer(async(req,res)=>{
       if(path==='/api/needs/new'){const n=await conversations.create(String(body.title||'新需求'));return json(res,{...n,resolvedWaiting:conversations.resolveWaiting(n)});}
       if(path==='/api/needs/switch'){const n=await conversations.switchTo(String(body.id||''));return json(res,{...n,resolvedWaiting:conversations.resolveWaiting(n)});}
       if(path==='/api/shutdown'){
+        if((engine.activeDelivery||engine.classifying)&&body.force!==true)throw new Error('正在发送回复或判断消息，请稍后再关闭。');
         if((engine.busy||engine.taskBusy||chats.running.size)&&body.force!==true)throw new Error('仍有任务或聊天执行中，请先等待结束；强制停止会把执行结果标为需要核实');
         json(res,{ok:true});setTimeout(shutdown,100);return;
       }
@@ -390,7 +402,7 @@ const server=http.createServer(async(req,res)=>{
       return json(res,{error:'未找到接口'},404);
     }
     if(req.method!=='GET')return json(res,{error:'不支持的方法'},405);
-    const assets={'/':'index.html','/classic.html':'classic.html','/focus.html':'focus.html','/focus.js':'focus.js','/focus.css':'focus.css','/app.js':'app.js','/style.css':'style.css','/classic.css':'classic.css','/dom.js':'dom.js','/views.js':'views.js','/ui-layout.js':'ui-layout.js','/group-settings.js':'group-settings.js'};if(!assets[path])return json(res,{error:'页面不存在'},404);
+    const assets={'/bridge.html':'bridge.html','/bridge.js':'bridge.js','/bridge.css':'bridge.css','/':'index.html','/classic.html':'classic.html','/focus.html':'focus.html','/focus.js':'focus.js','/focus.css':'focus.css','/app.js':'app.js','/style.css':'style.css','/classic.css':'classic.css','/dom.js':'dom.js','/views.js':'views.js','/ui-layout.js':'ui-layout.js','/group-settings.js':'group-settings.js'};if(!assets[path])return json(res,{error:'页面不存在'},404);
     const types={'.html':'text/html','.js':'text/javascript','.css':'text/css'};
     res.writeHead(200,{'Content-Type':types[extname(assets[path])]+'; charset=utf-8','Set-Cookie':`bridge_session=${token}; HttpOnly; SameSite=Strict; Path=/`,'Cache-Control':'no-store','Content-Security-Policy':"default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; frame-ancestors 'none'",'X-Content-Type-Options':'nosniff'});
     res.end(await readFile(join(project,'public',assets[path])));

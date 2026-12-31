@@ -4,15 +4,15 @@ import {DatabaseSync} from 'node:sqlite';
 import {GroupInterests} from '../src/group-interests.mjs';
 import {Chats} from '../src/chats.mjs';
 
-test('topic threshold applies per member and uses distinct videos, with a durable daily limit',()=>{
+test('topic threshold pools group members and uses distinct videos, with a durable daily limit',()=>{
   const db=new DatabaseSync(':memory:');
   try{
     const interests=new GroupInterests({db}), now=Date.now();
     const chat={chatKey:'group-a',type:'group',selfUid:'1',videoRecommendations:true,videoRecommendationsSince:now-100};
     const video=(id,sender='2')=>({awemeId:'770000000000000'+id,sender,conversation:'group-a',created:now,direction:'in',kind:'video',title:'旅行攻略'});
-    interests.observe(chat,[video(1),video(1),video(2),video(3,'3'),video(4,'1')],now);
+    interests.observe(chat,[video(1),video(1),video(1,'3'),video(4,'1')],now);
     assert.equal(interests.nextTopic(chat,now),undefined);
-    interests.observe(chat,[video(3)],now);
+    interests.observe(chat,[video(3,'3')],now);
     assert.equal(interests.nextTopic(chat,now),'旅行');
     assert.equal(interests.nextTopic({...chat,chatKey:'group-b'},now),undefined);
     interests.reserve(chat,now);
@@ -25,6 +25,8 @@ test('topic threshold applies per member and uses distinct videos, with a durabl
     interests.enqueue(store,chat,'旅行','https://www.douyin.com/video/7700000000000009');
     interests.enqueue(store,chat,'旅行','https://www.douyin.com/video/7700000000000009');
     assert.equal(queued.length,1);
+    assert.doesNotMatch(queued[0][1],/http/);
+    assert.equal(queued[0][2].payload.videoId,'7700000000000009');
     assert.equal(queued[0][2].payload.groupRecommendation,true);
   }finally{db.close();}
 });

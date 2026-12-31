@@ -51,9 +51,9 @@ export class GroupInterests {
     const {selfUid, chatKey} = chat;
     const prior = this.db.prepare('SELECT attempted FROM group_interest_runs WHERE account=? AND peer=?').get(selfUid,chatKey);
     if (prior && now - prior.attempted < DAY) return;
-    return this.db.prepare(`SELECT s.topic,COUNT(*) samples FROM group_interest_samples s
+    return this.db.prepare(`SELECT s.topic,COUNT(DISTINCT s.video) samples FROM group_interest_samples s
       WHERE s.account=? AND s.peer=? AND s.observed>=?
-      GROUP BY s.member,s.topic HAVING COUNT(*)>=3
+      GROUP BY s.topic HAVING COUNT(DISTINCT s.video)>=2
       ORDER BY COALESCE((SELECT MAX(shared) FROM group_interest_shares r
         WHERE r.account=s.account AND r.peer=s.peer AND r.topic=s.topic),0), samples DESC,s.topic
       LIMIT 1`).get(selfUid,chatKey,Math.max(chat.videoRecommendationsSince, now-90*DAY))?.topic;
@@ -72,8 +72,8 @@ export class GroupInterests {
     try {
       const added = this.db.prepare('INSERT OR IGNORE INTO group_interest_shares VALUES (?,?,?,?,?)')
         .run(chat.selfUid,chat.chatKey,video,topic,Date.now()).changes;
-      if (added) store.enqueueReply(chat.chatKey, '今日视频推荐 · '+topic+'\nhttps://www.douyin.com/video/'+video, {
-        payload:{chatbot:true,chatRevision:chat.revision,plainText:true,groupRecommendation:true,recommendationsSince:chat.videoRecommendationsSince},
+      if (added) store.enqueueReply(chat.chatKey, '视频卡片 · '+topic, {
+        payload:{chatbot:true,chatRevision:chat.revision,videoId:video,groupRecommendation:true,recommendationsSince:chat.videoRecommendationsSince},
       });
       this.db.exec('COMMIT');
     } catch (error) {

@@ -20,10 +20,56 @@ function setup(existingRoot){
 }
 const decision=(action,needId='',title='独立网站')=>({action,needId,title,reason:'合成路由依据',question:''});
 const text=(id,value)=>({id,peer:'owner-chat',kind:'text',text:value,created:Date.now()});
+test('普通问答直接回复，没有任务或需求；模型问题直接读取设置',async()=>{
+  const h=setup();
+  try{
+    const engine=new BridgeEngine({store:h.store,codex:h.codex,adapter:{},media:{},preferences:h.preferences,conversations:h.manager});
+    h.manager.lightCall=async()=>{throw new Error('固定问答应直接回答');};
+    for(const message of [text('model-question','现在是什么模型啊'),text('greeting','你好')]){
+      h.store.incoming(message);
+      await engine.processNext();
+      assert.equal(engine.progress.get(message.id),undefined);
+    }
+    assert.equal(h.manager.needs.list().length,0);
+    assert.match(h.store.db.prepare("SELECT result FROM messages WHERE id='model-question'").get().result,/test-sol/);
+    assert.equal(h.store.db.prepare("SELECT result FROM messages WHERE id='greeting'").get().result,'你好！');
+    h.store.db.prepare("UPDATE outbox SET status='sent' WHERE dedupe='ordinary-chat:greeting:0'").run();
+    let history;
+    h.manager.lightCall=async(role,input)=>{
+      history=input.history;
+      return {text:JSON.stringify({intent:'chat',answer:'可以。'})};
+    };
+    h.store.incoming(text('follow-up','能举例吗'));
+    await engine.processNext();
+    assert.deepEqual(history,[{question:'你好',answer:'你好！'}]);
+  }finally{h.store.close();}
+});
 function video(h,id,title){
   const folder=join(h.store.root,'knowledge',id);mkdirSync(folder,{recursive:true});const learned={id,title,path:join(folder,'note.md'),seconds:10,transcript:'引用口播',visual:{status:'complete',fps:4,notes:'完整视觉事实',segments:[{start:0,end:5,text:'网站首页布局'},{start:5,end:10,text:'页面过渡效果'}]}};
   writeFileSync(learned.path,'原始完整笔记');h.store.addKnowledge(learned);return learned;
 }
+
+test('恢复首次建会话失败的需求时，保存的路由与切换共用同一个新会话',async()=>{
+  const h=setup();try{
+    const create=h.codex.createCoordinator;
+    h.codex.createCoordinator=async()=>{throw new Error('共享连接暂不可用');};
+    await assert.rejects(h.manager.create('待绑定需求'),/共享连接暂不可用/);
+    const [need]=h.manager.needs.list();
+    const failed=text('old-request','先前的原始要求');
+    h.manager.needs.reserve(failed,need);
+    h.manager.needs.complete(failed.id,'此前未提交','failed');
+    const incoming=text('new-request','继续同一个需求');
+    h.manager.needs.saveRoute(incoming.id,need,'continue','沿用历史路由');
+    h.codex.createCoordinator=create;
+    const [route,selected]=await Promise.all([h.manager.prepare(incoming),h.manager.switchTo(String(need.number))]);
+    assert.equal(route.needId,need.id);assert.equal(selected.id,need.id);
+    assert.equal(route.threadId,selected.thread);assert.ok(route.threadId);
+    assert.equal(h.manager.needs.route(incoming.id).thread,route.threadId);
+    assert.equal(h.store.config.coordinator,route.threadId);
+    assert.equal(h.manager.needs.list().length,1);assert.equal(h.codex.threads.length,1);
+    assert.equal(h.store.db.prepare('SELECT status FROM need_turns WHERE message_id=?').get(failed.id).status,'failed');
+  }finally{h.store.close();}
+});
 
 test('文本新需求、补充视频、独立视频、找回旧需求分别路由，临时判定只收到四项轻量输入',async()=>{
   const h=setup();try{

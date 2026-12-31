@@ -19,20 +19,23 @@ try { $config = Get-Content -LiteralPath $configFile -Raw -Encoding UTF8 | Conve
 catch { Stop-SharedStart '共享连接配置无法读取，原文件已保留。请在面板检查连接。' }
 $appPath = $config.app
 $package = $null
-if (-not $appPath -or -not (Test-Path -LiteralPath $appPath)) {
-    $package = Get-AppxPackage -Name 'OpenAI.Codex' | Select-Object -First 1
+$storeAppPattern = '(?i)\\WindowsApps\\OpenAI\.Codex_[^\\]+\\app\\ChatGPT\.exe$'
+$storeCorePattern = '(?i)\\WindowsApps\\OpenAI\.Codex_[^\\]+\\app\\resources\\codex\.exe$'
+if ($appPath -match $storeAppPattern -or -not $appPath -or -not (Test-Path -LiteralPath $appPath)) {
+    $package = Get-AppxPackage -Name 'OpenAI.Codex' | Sort-Object Version -Descending | Select-Object -First 1
     if ($package) { $appPath = Join-Path $package.InstallLocation 'app\ChatGPT.exe' }
 }
 if (-not $appPath -or -not (Test-Path -LiteralPath $appPath)) { Stop-SharedStart '未找到桌面应用，请运行 npm run setup:desktop -- --app 完整应用路径。' }
 if (-not $config.wrapper -or -not (Test-Path -LiteralPath $config.wrapper)) { Stop-SharedStart '共享连接入口缺失，请在面板重新准备桌面共享连接。' }
 $desktop = Get-Process -Name ChatGPT,Codex -ErrorAction SilentlyContinue
 $desktopRunning = [bool]($desktop | Where-Object { $_.Path -eq $appPath })
-$relatedDesktopRunning = $desktopRunning -or [bool]($desktop | Where-Object { $_.Path -and (($_.Path -eq $config.app) -or ($_.Path -match '(?i)\\WindowsApps\\OpenAI\.Codex_[^\\]+\\app\\ChatGPT\.exe$')) })
-if (-not $config.original -or -not (Test-Path -LiteralPath $config.original)) {
+$relatedDesktopRunning = $desktopRunning -or [bool]($desktop | Where-Object { $_.Path -and (($_.Path -eq $config.app) -or ($_.Path -match $storeAppPattern)) })
+$storeCoreChanged = $package -and $config.original -match $storeCorePattern -and ($config.original -ine (Join-Path $package.InstallLocation 'app\resources\codex.exe'))
+if ($storeCoreChanged -or -not $config.original -or -not (Test-Path -LiteralPath $config.original)) {
     if ($CheckOnly) { throw '桌面 Codex 核心路径已变化；完全退出桌面后运行共享启动入口，可尝试自动恢复。' }
     # Never rewrite a connection that may still be in use by another desktop.
     if ($relatedDesktopRunning) { Stop-SharedStart '桌面 Codex 核心已更新。请先保存工作并完全退出桌面 Codex，再运行共享启动入口以恢复连接。' }
-    if (-not $package) { $package = Get-AppxPackage -Name 'OpenAI.Codex' | Select-Object -First 1 }
+    if (-not $package) { $package = Get-AppxPackage -Name 'OpenAI.Codex' | Sort-Object Version -Descending | Select-Object -First 1 }
     if (-not $package) { Stop-SharedStart '桌面 Codex 核心路径已变化，无法核验当前安装版本。请在面板重新准备桌面共享连接。' }
     $officialApp = Join-Path $package.InstallLocation 'app\ChatGPT.exe'
     $officialCore = Join-Path $package.InstallLocation 'app\resources\codex.exe'
@@ -51,7 +54,7 @@ if (-not $config.original -or -not (Test-Path -LiteralPath $config.original)) {
     if (-not $config.original -or -not (Test-Path -LiteralPath $config.original) -or -not $config.wrapper -or -not (Test-Path -LiteralPath $config.wrapper)) { Stop-SharedStart '共享连接恢复后仍未就绪，请在面板重新准备。' }
     Write-Output '已根据当前安装的桌面 Codex 更新共享连接路径。'
 }
-if ($CheckOnly) { @{ready=$true;desktopRunning=$desktopRunning;dataRoot=$dataRoot} | ConvertTo-Json -Compress; exit 0 }
+if ($CheckOnly) { @{ready=$true;desktopRunning=$desktopRunning;dataRoot=$dataRoot;desktopVersion=[string]$package.Version} | ConvertTo-Json -Compress; exit 0 }
 if ($desktopRunning) {
     # Ask the single-instance app to show its window without stopping any chat.
     Start-Process -FilePath $appPath -WindowStyle Normal
@@ -62,8 +65,7 @@ if ($desktopRunning) {
         # Only the desktop child inherits the wrapper; isolated clients keep
         # their original environment when the console launcher runs below.
         $env:CODEX_CLI_PATH = $config.wrapper
-        if ($appPath -match '(?i)\\WindowsApps\\OpenAI\.Codex_[^\\]+\\app\\ChatGPT\.exe$') {
-            $package=Get-AppxPackage -Name 'OpenAI.Codex' | Select-Object -First 1
+        if ($appPath -match $storeAppPattern) {
             if (-not $package -or (Join-Path $package.InstallLocation 'app\ChatGPT.exe') -ine $appPath) { throw '无法核验桌面程序的 Windows 应用身份' }
             $report=Join-Path $dataRoot ('desktop-shared\activation-'+[guid]::NewGuid().ToString()+'.json')
             $source=Join-Path $PSScriptRoot 'PackagedDesktopLauncher.cs'

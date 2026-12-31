@@ -13,6 +13,31 @@ function harness(root){
   return {s,c,engine,calls,sent,reactions,advance:ms=>clock+=ms};
 }
 async function drain(h){for(let i=0;i<60&&h.s.pendingOutbox().length;i++)await h.engine.deliver();}
+test('找不到原消息时限次重查，暂停旧回复并让新回复通过',async()=>{
+  const h=harness();
+  try{
+    const old=h.s.enqueueReply(owner.chatKey,'旧回复',{payload:{group:'old',segment:1}});
+    const later=h.s.enqueueReply(owner.chatKey,'后半段',{payload:{group:'old',segment:2}});
+    let checks=0;
+    h.engine.adapter.send=async(_,body)=>{
+      if(body==='旧回复'){
+        checks++;
+        throw Object.assign(new Error('原消息不可见'),{notSubmitted:true,code:'QUOTE_SOURCE_MISSING'});
+      }
+      h.sent.push(body);
+    };
+    for(let i=0;i<4;i++){
+      await h.engine.deliver();
+      h.s.db.prepare('UPDATE outbox SET next_attempt=0').run();
+    }
+    assert.equal(checks,3);
+    assert.equal(h.s.db.prepare('SELECT status FROM outbox WHERE id=?').get(old).status,'held');
+    assert.equal(h.s.db.prepare('SELECT status FROM outbox WHERE id=?').get(later).status,'held');
+    h.s.enqueueReply(owner.chatKey,'新回复');
+    await h.engine.deliver();
+    assert.deepEqual(h.sent,['新回复']);
+  }finally{h.s.close();}
+});
 async function firstPart(h,id){for(let i=0;i<10&&h.engine.progress.resultParts(id).sent<1;i++)await h.engine.deliver();assert.equal(h.engine.progress.resultParts(id).sent,1);}
 
 test('三段回复发到一半的重复要求关联原操作，不再次调用模型；done 等所有分段和催办答复送达',async()=>{

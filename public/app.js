@@ -256,6 +256,10 @@ async function followReviewBatch(){
 }
 async function startReviewBatch(selection={}){const {batch}=await api('outbox/reconcile-batch',selection);if(!batch)return;notice('已开始一键只读核实，结果会保存在各条回执中。');await followReviewBatch();}
 $('reviewAllDeliveries').addEventListener('click',()=>openDeliveryReview('all','').catch(e=>notice(e.message,true)));
+const queueSummary=document.createElement('p');
+queueSummary.className='hint';
+queueSummary.setAttribute('role','status');
+$('reviewAllDeliveries').parentElement.after(queueSummary);
 $('reconcileAllDeliveries').addEventListener('click',()=>startReviewBatch().catch(e=>notice(e.message,true)));
 $('reconcileReviewBatch').addEventListener('click',()=>startReviewBatch(reviewSelection||{}).catch(e=>notice(e.message,true)));
 function renderDeliveryReviewRow(r){
@@ -398,6 +402,11 @@ async function refresh(){
     const failed=state.messages.filter(m=>['failed','waiting_auth'].includes(m.status)&&m.kind==='video'&&work.some(w=>w.id===m.id));
     outgoingHTML+=failed.slice(0,3).map(m=>`<div class="item"><small>视频处理失败：${escape(m.result)}</small><button data-retry="${escape(m.id)}">重试这条视频</button></div>`).join('');
     updateHTML($('outboxList'),outgoingHTML);
+    const queue=state.deliveryQueue;
+    if(queue){
+      const summary=`文字回复 · 等待发送 ${queue.pending} · 发送中 ${queue.sending} · 已暂停 ${queue.held} · 待核实 ${queue.uncertain}`;
+      if(queueSummary.textContent!==summary)queueSummary.textContent=summary;
+    }
     if(state.deliveryReviewBatch){const b=state.deliveryReviewBatch;$('allDeliveryBatchStatus').textContent=(b.status==='running'?'正在核实':b.status==='done'?'上次核实':'核实已停止')+'：'+b.checked+'/'+b.total+' 条，已确认 '+b.verified+' 条，仍需核实 '+b.unresolved+' 条。（全部待核实回执；可点「人工核实 / 查看明细」处理）';$('reconcileAllDeliveries').disabled=b.status==='running';}
     restoreDetails();
     if(focus)renderFocus(state);
@@ -557,4 +566,6 @@ document.addEventListener('click',async e=>{try{
 }catch(err){notice(err.message,true);}});
 $('closeNote').addEventListener('click',()=>$('noteDialog').close());
 $('closeVisual').addEventListener('click',()=>$('visualDialog').close());
-await refresh();if(!classic)openSettingsSection();loadModels().catch(e=>notice('模型名单暂未读取：'+e.message,true));api('instance').then(r=>{if($('consoleVersion'))$('consoleVersion').textContent='v'+r.version+(r.preview?' · 预览':'');}).catch(()=>{});api('commands').then(r=>{if(r.text)$('commandHelp').textContent=r.text;}).catch(()=>{});setInterval(refresh,2500);
+await refresh();if(!classic)openSettingsSection();
+if(new URLSearchParams(location.search).get('review')==='all')openDeliveryReview('all','').catch(e=>notice(e.message,true));
+loadModels().catch(e=>notice('模型名单暂未读取：'+e.message,true));api('instance').then(r=>{if($('consoleVersion'))$('consoleVersion').textContent='v'+r.version+(r.preview?' · 预览':'');}).catch(()=>{});api('commands').then(r=>{if(r.text)$('commandHelp').textContent=r.text;}).catch(()=>{});setInterval(refresh,2500);

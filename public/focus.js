@@ -32,7 +32,8 @@ export function renderFocusWorkCard(w,ui){
 }
 export function renderFocus(state){
   const r=state.runtime,c=state.config;
-  $('focusAgentCount').textContent=r.processing?'1':'0';
+  const inbox=state.inboxHealth;
+  $('focusAgentCount').textContent=r.processing||inbox?.classifying?'1':'0';
   $('focusProjectCount').textContent=state.counts.runningTasks;
   $('focusQueuedCount').textContent=state.counts.queuedTasks;
   $('taskCount').textContent=`项目执行中 ${state.counts.runningTasks} · 项目排队 ${state.counts.queuedTasks}`;
@@ -52,6 +53,13 @@ export function renderFocus(state){
   $('focusStep').textContent=(issue?statusName[current.status]:current?.phase)||statusName[current?.status]||(r.processing?'正在处理视频或指令':'等待新的指令');
   $('focusStepDetail').textContent=issue?.text||(r.visualProgress?`连续视觉记录已保存 ${r.visualProgress.completed} / ${r.visualProgress.total||'待确认'} 段。`:current?statusName[current.status]||'处理中':'可以在手机会话中分享视频或提出需求。');
   const pendingArchive=(state.conversations?.needs||[]).filter(n=>n.archiveState&&n.archiveState!=='done');
+  if(!active&&inbox?.classifying){
+    $('focusStep').textContent='正在判断消息类型';
+    $('focusStepDetail').textContent='普通问题会直接回答，具体需求会登记为任务。';
+  }else if(!active&&inbox?.retrying){
+    $('focusStep').textContent='等待重新判断消息';
+    $('focusStepDetail').textContent=`${inbox.retrying} 条消息已保留，助手将自动重试。`;
+  }
   const attention=operations.filter(w=>['uncertain','failed_delivery','blocked','waiting_auth','waiting_route','failed'].includes(w.status));
   $('focusAction').textContent=!ready?'需要准备运行组件':issue?issue.next:pendingArchive.length?`${pendingArchive.length} 项归档尚未确认`:attention.length?`${attention.length} 项历史工作需要核实`:r.processing?'当前无需操作，正在处理':'当前无需操作';
   updateHTML($('focusActions'),!ready?'<a class="panel-link" href="#settings/runtime">检查运行组件 ↗</a>':issue&&card?(card.status==='failed_delivery'?`<button class="secondary" data-review-kind="task" data-review-id="${esc(card.id)}">查看发送与核实明细</button>`:card.canCheckExecution?`<button class="secondary" data-check-execution="${esc(card.id)}">核实执行结果</button>`:'<a class="panel-link" href="#workPanel">查看任务与原会话 ↓</a>'):attention.length?'<a class="panel-link" href="#workPanel">查看需要处理的任务 ↓</a>':pendingArchive.length?'<button class="secondary" data-focus-needs>查看归档记录</button>':'<a class="panel-link" href="#workPanel">查看任务记录 ↓</a>');

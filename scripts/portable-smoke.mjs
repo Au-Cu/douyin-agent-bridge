@@ -58,7 +58,23 @@ try{
   assert.equal((await request('archive',{method:'POST',body:{kind:'need',id:need.id,archived:true}})).status,200);
   const browser=await chromium.launch({channel:process.env.BRIDGE_TEST_BROWSER||(process.platform==='win32'?'msedge':'chrome'),headless:true});
   try{
-    const page=await browser.newPage({viewport:{width:390,height:844}});await page.goto(url+'/#workbench');
+    const page=await browser.newPage({viewport:{width:390,height:844}});await page.goto(url+'/bridge.html');
+    for(const [hash,title] of Object.entries({inbox:'收件箱',videos:'视频',history:'知识库',trends:'群聊管理',health:'运行维护'})){
+      await page.locator('nav a[href="#'+hash+'"]').click();
+      await page.waitForFunction(t=>document.querySelector('h1').textContent===t&&document.querySelector('#result').textContent!=='正在读取…',title);
+      assert.doesNotMatch(await page.locator('#result').innerText(),/SQLITE|no such|查询失败|页面不存在/);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+    }
+    await page.route('**/api/assistant?tool=videos*',route=>route.fulfill({json:[{id:'123456789012345',title:'fixture',archived:0,created:Date.now()}]}));
+    await page.route('**/api/archive',route=>route.fulfill({json:route.request().postDataJSON()}));
+    await page.locator('nav a[href="#videos"]').click();
+    await page.getByRole('button',{name:'归档资料'}).click();
+    await page.getByRole('button',{name:'恢复资料'}).click();
+    await page.getByRole('button',{name:'归档资料'}).waitFor();
+    await page.unroute('**/api/archive');
+    await page.goto(url+'/?ui=modern&review=all#workbench');
+    await page.locator('#deliveryReviewDialog[open]').waitFor();
+    await page.goto(url+'/#workbench');
     await page.locator('.need-directory>summary').click();await page.locator('#needScope').selectOption('archived');
     await page.locator('[data-delete-kind="need"]').click();await page.locator('#deleteDialog').waitFor();assert.equal(await page.locator('#confirmDelete').isDisabled(),true);
     assert.ok((await page.locator('#deleteLabel').textContent()).includes('合成需求'));await page.locator('#cancelDelete').click();assert.equal((await (await request('needs?scope=archived')).json()).needs.length,1);

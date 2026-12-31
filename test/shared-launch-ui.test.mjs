@@ -17,7 +17,7 @@ async function fixture(){
   return {project,root,config};
 }
 
-async function windowsLaunch({running=false,fail='',noOpen=false,initial='original-cli',stale=false,missingCore=false,packaged=false}={}){
+async function windowsLaunch({running=false,fail='',noOpen=false,initial='original-cli',stale=false,missingCore=false,packaged=false,upgrade=false}={}){
   const f=await fixture();await copyFile(fileURLToPath(new URL('../scripts/StartSharedCodex.ps1',import.meta.url)),join(f.project,'scripts','StartSharedCodex.ps1'));
   await writeFile(join(f.project,'scripts','Launcher.ps1'),'function Get-BridgeDataRoot { param($ProjectRoot, [switch]$Prepare) return $env:BRIDGE_DATA_DIR }\nfunction Get-BridgeNode { return $env:BRIDGE_TEST_NODE }');
   const packageRoot=packaged?join(f.project,'WindowsApps','OpenAI.Codex_fixture'):join(f.project,'Current Package'),officialApp=join(packageRoot,'app','ChatGPT.exe'),officialCore=join(packageRoot,'app','resources','codex.exe');
@@ -25,6 +25,12 @@ async function windowsLaunch({running=false,fail='',noOpen=false,initial='origin
   if(stale){
     await mkdir(join(packageRoot,'app','resources'),{recursive:true});await writeFile(officialApp,'current app');if(!missingCore)await writeFile(officialCore,'current core');
     f.config.original=join(f.project,'removed old core');f.config.app=join(f.project,'removed old app');f.config.token='fixture-token';
+    if(upgrade){
+      const previous=join(f.project,'WindowsApps','OpenAI.Codex_previous','app');
+      f.config.app=join(previous,'ChatGPT.exe');f.config.original=join(previous,'resources','codex.exe');
+      await mkdir(join(previous,'resources'),{recursive:true});
+      await writeFile(f.config.app,'previous app');await writeFile(f.config.original,'previous core');
+    }
     await writeFile(join(f.root,'desktop-shared','connection.json'),JSON.stringify(f.config));
     await writeFile(join(f.project,'scripts','setup-desktop.mjs'),`import {readFileSync,writeFileSync} from 'node:fs';import {join} from 'node:path';const args=process.argv.slice(2),value=k=>args[args.indexOf(k)+1],file=join(process.env.BRIDGE_DATA_DIR,'desktop-shared','connection.json'),config=JSON.parse(readFileSync(file));config.original=value('--codex');config.app=value('--app');writeFileSync(file,JSON.stringify(config));`);
   }
@@ -33,7 +39,7 @@ if ($env:BRIDGE_TEST_FAIL -eq 'console') { throw 'fixture-console-failure' }
 `);
   const driver=join(f.project,'driver.ps1');await writeFile(driver,`\uFEFF$global:events=@()
 function Get-Process { param($Name,$ErrorAction) if($env:BRIDGE_TEST_RUNNING -eq '1'){[pscustomobject]@{Path=$env:BRIDGE_TEST_APP}} }
-function Get-AppxPackage { param($Name) if($env:BRIDGE_TEST_PACKAGE){[pscustomobject]@{InstallLocation=$env:BRIDGE_TEST_PACKAGE;PackageFamilyName='official-fixture'}} }
+function Get-AppxPackage { param($Name) if($env:BRIDGE_TEST_PACKAGE){[pscustomobject]@{InstallLocation=$env:BRIDGE_TEST_APP;PackageFamilyName='old-fixture';Version=[version]'1.0'};[pscustomobject]@{InstallLocation=$env:BRIDGE_TEST_PACKAGE;PackageFamilyName='official-fixture';Version=[version]'2.0'}} }
 function Invoke-CommandInDesktopPackage { param($PackageFamilyName,$AppId,$Command,[Alias('Args')]$LaunchArgs,[switch]$PreventBreakaway,$ErrorAction) $global:events+=@{event='package';family=$PackageFamilyName;app=$AppId;prevent=[bool]$PreventBreakaway;arguments=$LaunchArgs};$report=($LaunchArgs -split '"')[-2];[IO.File]::WriteAllText($report,'{"ok":true}') }
 function Start-Process { param($FilePath,$WindowStyle) $global:events+=@{event='desktop';path=$FilePath;style=[string]$WindowStyle;cli=$env:CODEX_CLI_PATH}; if($env:BRIDGE_TEST_FAIL -eq 'desktop'){throw 'fixture-launch-failure'} }
 function Stop-Process { throw 'must-not-stop-an-existing-chat' }
@@ -77,6 +83,13 @@ test('Windows does not change shared setup while the desktop is running or when 
     const f=await windowsLaunch(options),saved=JSON.parse(await (await import('node:fs/promises')).readFile(join(f.root,'desktop-shared','connection.json'),'utf8'));
     assert.deepEqual(f.events.map(e=>e.event),['console','error','final']);assert.equal(saved.original,f.config.original);assert.equal(saved.token,'fixture-token');
   }
+});
+
+test('Windows detects the newest installed version even if the old executable still exists',{skip:process.platform!=='win32'},async()=>{
+  const f=await windowsLaunch({stale:true,packaged:true,upgrade:true});
+  const saved=JSON.parse(await (await import('node:fs/promises')).readFile(join(f.root,'desktop-shared','connection.json'),'utf8'));
+  assert.deepEqual(f.events.map(e=>e.event),['package','console','final']);
+  assert.equal(saved.app,f.officialApp);assert.equal(saved.original,f.officialCore);assert.equal(saved.token,'fixture-token');
 });
 
 async function macLaunch({running=false,fail='',noOpen=false}={}){

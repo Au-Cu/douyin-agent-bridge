@@ -41,7 +41,7 @@ export class Progress{
     this.db.prepare("UPDATE outbox SET status='superseded',error='进度已改为仅贴消息表情' WHERE kind='video_ack' AND status='pending'").run();
     // Repair only older failures that prove no reaction was clicked. Never
     // replay an uncertain reaction or toggle one that may already belong to us.
-    for(const row of this.db.prepare("SELECT * FROM outbox WHERE kind='progress_reaction' AND status='unavailable'").all()){
+    for(const row of this.db.prepare("SELECT * FROM outbox WHERE kind='progress_reaction' AND status='unavailable' AND created>=?").all(this.now()-30*60000)){
       const payload=JSON.parse(row.payload||'{}');if(payload.reactionRepairVersion||!(/^此消息菜单没有可核验的贴表情选项$/.test(row.error||'')||/intercepts pointer events/.test(row.error||'')&&/MessageBoxContentactiveClickArea/.test(row.error||'')))continue;
       this.db.exec('BEGIN IMMEDIATE');try{this.store.mergeOutboxPayload(row.id,{reactionRepairVersion:1,reactionAttempt:{state:'not_submitted',attempts:0}});this.store.delivery(row.id,'pending','准备恢复确定尚未点击的状态表情');this.db.exec('COMMIT');}catch(e){this.db.exec('ROLLBACK');throw e;}
     }

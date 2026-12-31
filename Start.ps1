@@ -29,4 +29,4 @@ if (-not $existing) {
     if (-not $existing) { throw 'The bridge did not start. See data/server.stderr.log.' }
 }
 Write-Output ('Bridge console: ' + $consoleUrl)
-if (-not $NoOpen) { Start-Process $consoleUrl }
+if (-not $NoOpen) { Start-Process ($consoleUrl + '/bridge.html') }

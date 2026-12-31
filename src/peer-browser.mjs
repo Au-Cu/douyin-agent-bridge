@@ -89,6 +89,7 @@ export class PeerBrowser {
     pending.then(()=>this.polls.delete(key),()=>this.polls.delete(key));return pending;
   }
   mutate(kind,peer,fn){return this.serial(async()=>{checkWork();if(this.selecting)throw new Error('正在面板中选择聊天，操作暂时暂停');if(this.multiple||peer.selfChat)await this.select(peer);checkWork();return fn();},{kind,peer,priority:20});}
+  shareVideo(peer,video){return this.mutate('send',peer,()=>this.adapter.shareVideo(platformPeer(peer),video));}
   send(peer,...args){return this.mutate('send',peer,()=>this.adapter.send(platformPeer(peer),...args));}
   repairDraft(peer,...args){return this.mutate('draft_repair',peer,()=>this.adapter.repairDraft(platformPeer(peer),...args));}
   react(peer,...args){return this.mutate('reaction',peer,()=>this.adapter.react(platformPeer(peer),...args));}

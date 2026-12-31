@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { EventEmitter } from 'node:events';
-import { resolveCodexCommand } from './codex-command.mjs';
+import { resolveLocalCodexCommand } from './codex-command.mjs';
 import {credentialRevision,defaultCodexHome,authFailure,authError} from './codex-auth.mjs';
 import {assistantInstructions,instructionRevision,roleInstructions} from './prompts.mjs';
 import {writerConflict} from './progress.mjs';
@@ -15,8 +15,8 @@ export function approvalResponse(request,allow) {
 }
 
 export class CodexClient extends EventEmitter {
-  constructor({ cwd, executable=process.env.CODEX_BIN||'codex', spawnArgs=['app-server'], log=()=>{},codexHome=defaultCodexHome(),restricted=false,spawnEnv={},authTokensProvider,allowedChatTools=[],allowPublicWeb=false,sharedRoot,sharedRole='bridge' }={}) {
-    super(); Object.assign(this,{cwd,executable,spawnArgs,log,codexHome,restricted,spawnEnv,authTokensProvider,allowPublicWeb});this.allowedChatTools=new Set(allowedChatTools); this.seq=0; this.pending=new Map(); this.runs=new Map(); this.early=new Map(); this.approvals=new Map();
+  constructor({ cwd, executable=process.env.CODEX_BIN||'codex', spawnArgs=['app-server'], log=()=>{},codexHome=defaultCodexHome(),restricted=false,spawnEnv={},authTokensProvider,allowedChatTools=[],allowPublicWeb=false,sharedRoot,sharedRole='bridge',preferDesktopCodex=false }={}) {
+    super(); Object.assign(this,{cwd,executable,spawnArgs,log,codexHome,restricted,spawnEnv,authTokensProvider,allowPublicWeb,preferDesktopCodex});this.allowedChatTools=new Set(allowedChatTools); this.seq=0; this.pending=new Map(); this.runs=new Map(); this.early=new Map(); this.approvals=new Map();
     this.sharedRoot=sharedRoot;this.sharedRole=sharedRole;this.generation=0;this.ephemeral=new Map();this.profiles=new Map();this.loaded=new Set();this.threadLocks=new Map();this.interrupting=new Map();this.usage=new Map();this.auth={status:'unknown',message:''};this.harnessName='codex';
   }
   async connect() {
@@ -80,8 +80,9 @@ export class CodexClient extends EventEmitter {
     return error;
   }
   async #connect() {
-    const command=resolveCodexCommand(this.executable);
-    const env={...process.env,...command.env,CODEX_HOME:this.codexHome,...this.spawnEnv};if(this.restricted)for(const key of ['OPENAI_API_KEY','OPENAI_BASE_URL','OPENAI_ORG_ID','OPENAI_PROJECT_ID'])delete env[key];
+    const command=this.sharedRoot?null:await resolveLocalCodexCommand(this.executable,{preferDesktopCodex:this.preferDesktopCodex});
+    if(this.closed)throw Object.assign(new Error('Codex 客户端已关闭'),{code:'CODEX_CLIENT_CLOSED'});
+    const env={...process.env,...command?.env,CODEX_HOME:this.codexHome,...this.spawnEnv};if(this.restricted)for(const key of ['OPENAI_API_KEY','OPENAI_BASE_URL','OPENAI_ORG_ID','OPENAI_PROJECT_ID'])delete env[key];
     const proc=this.proc=this.sharedRoot?await connectSharedCodex(this.sharedRoot,{role:this.sharedRole}):spawn(command.executable,[...command.prefix,...this.spawnArgs],{cwd:this.cwd,env,windowsHide:true,stdio:['pipe','pipe','pipe']});
     this.generation++;
     proc.on('error',e=>this.#disconnect(e,proc));
@@ -94,6 +95,9 @@ export class CodexClient extends EventEmitter {
   }
   send(message) { if(!this.proc?.stdin?.writable) throw new Error('Codex 未连接'); this.proc.stdin.write(JSON.stringify(message)+'\n'); }
   request(method,params={},timeoutMs=30000) {
+    if((method==='thread/resume'||method==='thread/read'||method==='turn/start'||method==='turn/interrupt'||Object.hasOwn(params,'threadId'))&&
+      (typeof params.threadId!=='string'||!params.threadId.trim()))
+      return Promise.reject(Object.assign(new Error('未取得有效会话编号，请从原会话核对。'),{code:'CODEX_THREAD_REQUIRED',notSubmitted:method==='turn/start'||method==='thread/resume'}));
     const id=++this.seq;
     return new Promise((resolve,reject)=>{
       const timer=setTimeout(()=>{this.pending.delete(id); reject(new Error(`${method} 超时`));},timeoutMs);
@@ -206,6 +210,7 @@ export class CodexClient extends EventEmitter {
     await this.ensureAuthenticated();
     const out=await this.request('thread/start',{cwd:this.cwd,ephemeral,serviceName:'douyin-codex-bridge',dynamicTools:tools,
       developerInstructions:roleInstructions[role]||assistantInstructions,...(model?{model}:{}),...(serviceTier?{serviceTier:serviceTier==='default'?null:serviceTier}:{}),...(role!=='assistant'?{sandbox:'read-only',approvalPolicy:'never'}:{})});
+    if(typeof out?.thread?.id!=='string'||!out.thread.id.trim())throw Object.assign(new Error('Codex 未返回会话编号，未提交本轮内容。'),{code:'CODEX_THREAD_REQUIRED',notSubmitted:true});
     if(ephemeral){this.ephemeral.set(out.thread.id,this.generation);if(this.ephemeral.size>128)this.ephemeral.delete(this.ephemeral.keys().next().value);}
     else this.profiles.set(out.thread.id,instructionRevision);
     if(!ephemeral)await this.request('thread/name/set',{threadId:out.thread.id,name}).catch(()=>{});
@@ -227,6 +232,7 @@ export class CodexClient extends EventEmitter {
     }
   }
   async run(threadId,input,options={}){
+    if(typeof threadId!=='string'||!threadId.trim())throw Object.assign(new Error('Codex 会话尚未建立，本轮尚未提交。'),{code:'CODEX_THREAD_REQUIRED',notSubmitted:true});
     checkWork();if(this.threadLocks.has(threadId)||this.interrupting.has(threadId))throw Object.assign(new Error('目标聊天已有任务运行或中断结果仍需核实，正在等待同一聊天的写入权'),{code:'THREAD_BUSY',notSubmitted:true,threadId});
     const token=Symbol(threadId);this.threadLocks.set(threadId,token);try{return await raceWork(this.runThread(threadId,input,options));}catch(e){e.threadId||=threadId;throw e;}finally{if(this.threadLocks.get(threadId)===token)this.threadLocks.delete(threadId);}
   }

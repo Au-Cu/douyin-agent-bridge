@@ -6,6 +6,7 @@ import {randomUUID} from 'node:crypto';
 import {durableJson} from './durable.mjs';
 import {toPlainChatText,comparableChatText,matchesOutgoingText} from './chat-text.mjs';
 import {scanConversation,inspectComposers,markOwnerConversation,captureMessageMenu,inspectReactionChoices,markMoreReactions,inspectMessageReactions,safeMediaUrl,UncertainDelivery,matchesPeer} from './douyin.mjs';
+import {shareNative,locateRecipient} from './native-share.mjs';
 import {checkWork,workSignal,operationContext} from './execution.mjs';
 import {bindScanIdentity,applyVerifiedIdentity} from './chat-identity.mjs';
 import {inspectInbox} from './inbox.mjs';
@@ -113,6 +114,33 @@ export class SafariDouyinAdapter {
       checkWork();await this.inTab(this.frameCode(this.framePath)+this.ownerCheck(owner)+`return (${clearOwnedComposer.toString()}).call(w,${JSON.stringify({index:d.index,expected:d.text})});`);
       if((await this.evaluate(inspectComposers))[0]?.text)throw new Error('草稿尚未清空，保留记录待核实');
     }});
+  }
+  shareVideo(owner,video){return shareNative(this,owner,video);}
+  async openShareTab(url){
+    const tag='#bridge-share-'+randomUUID(),target=url+tag,win=this.windowId;
+    await this.apple(`tell application "Safari"\ntell window id ${win}\nmake new tab with properties {URL:${quote(target)}}\nend tell\nend tell`);
+    const evaluate=async(fn,args)=>{
+      const index=(await this.tabUrls(win)).indexOf(target)+1;
+      if(!index||this.windowId!==win)throw Error('无法定位专用视频标签');
+      checkWork();
+      return this.inTab('if(location.href!=='+JSON.stringify(target)+')throw Error("页面已变化");return ('+fn.toString()+')('+JSON.stringify(args)+');',index);
+    };
+    return {url:()=>target,waitForTimeout:sleep,evaluate,prepare:async params=>{
+      let opened=false;
+      for(let i=0;i<28;i++){
+        await sleep(500);
+        if(!(await this.tabUrls(win)).includes(target))continue;
+        if(!opened)opened=await evaluate(()=>{
+          const buttons=[...document.querySelectorAll('[data-e2e="video-share"],[data-e2e="video-share-container"],[aria-label="分享"]')].filter(e=>e.getClientRects().length);
+          if(buttons.length!==1)return false;
+          buttons[0].click();return true;
+        },null);
+        if(opened&&await evaluate(locateRecipient,params))return;
+      }
+      throw Error('未找到可核验的群转发按钮');
+    },close:async()=>{
+      await this.apple(`tell application "Safari"\ntell window id ${win}\nrepeat with t in tabs\nif URL of t is ${quote(target)} then\nclose t\nexit repeat\nend if\nend repeat\nend tell\nend tell`);
+    }};
   }
   async send(owner,text,{plainText=false,replyToMessageId='',replyToSenderUid=''}={}){
     checkWork();if(this.sending)throw new Error('正在发送上一条回复');this.sending=true;let submitted=false,composed=false,initialEmpty=false,expectedDraft='',body;

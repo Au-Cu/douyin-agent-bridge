@@ -86,7 +86,7 @@ export async function prepareQuote(io,messageId){
   if(!/^\d{5,32}$/.test(messageId||''))throw new Error('没有有效的群聊原消息编号，未发送回复');
   const existing=await io.evaluate(inspectQuoteDraft);if(existing.ids.length===1&&existing.ids[0]===messageId)return;if(existing.visible||existing.ids.length)throw new Error('输入框已有引用草稿，请先处理后再发送');
   let found=false;for(let i=0;i<12;i++){await io.verify();const located=await io.evaluate(locateQuoteSource,{messageId,scroll:i>0});if(located.found){found=true;break;}if(i>0&&!located.moved)break;await io.wait(250);}
-  if(!found)throw new Error('原消息暂不在可读取的历史中，未发送无引用回复');
+  if(!found)throw Object.assign(new Error('原消息暂不在可读取的历史中，未发送无引用回复'),{code:'QUOTE_SOURCE_MISSING',notSubmitted:true});
   await io.openMenu();const token=String(Date.now());let n=0;for(let i=0;i<12;i++){await io.wait(150);n=await io.evaluate(markQuoteAction,token);io.diagnostic({stage:'menu',matches:n});if(n)break;}if(n!==1){io.diagnostic({stage:'menu',matches:n,...await io.evaluate(inspectQuoteMenuDiagnostic)});throw new Error('未找到唯一的原生“回复”入口，未发送无引用回复');}await io.choose(token);
   for(let i=0;i<8;i++){await io.wait(150);const draft=await io.evaluate(inspectQuoteDraft);io.diagnostic(draft);if(draft.ids.length===1&&draft.ids[0]===messageId)return;}
   throw new Error('未能核验输入框引用的原消息编号，未发送回复');

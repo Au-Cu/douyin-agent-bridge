@@ -429,6 +429,7 @@ export class DouyinAdapter {
     const surface=this.chatFrame||this.page,draft=(await browserRead(surface.evaluate(inspectComposers)))[0];
     return repairReviewedDraft({draft,saved,expectedHash,quote:()=>browserRead(surface.evaluate(inspectQuoteDraft)),beforeClear,clear:d=>this.clearDraft(owner,d)});
   }
+  shareVideo(owner,video){return shareNative(this,owner,video);}
   async send(owner,text,{plainText=false,replyToMessageId='',replyToSenderUid=''}={}) {
     checkWork();
     if(this.sending)throw new Error('正在发送上一条回复');
@@ -767,5 +768,6 @@ exit 1
   async close(){await this.context?.close();}
 }
 export class UncertainDelivery extends Error {constructor(message){super(message);this.uncertain=true;}}
+import {shareNative} from './native-share.mjs';
 import {operationContext,checkWork,workSignal,raceWork,browserRead} from './execution.mjs';
 import {recoverOwnedDraft,clearOwnedComposer,repairReviewedDraft} from './owned-draft.mjs';

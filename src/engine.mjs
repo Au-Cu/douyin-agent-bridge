@@ -138,6 +138,7 @@ export class BridgeEngine {
         if(this.mergeAttachmentCaption(message))continue;
         this.store.event('收到用户'+(m.kind==='video'?'分享的视频：'+(m.title||m.awemeId):'的私信指令'));
         try{this.prepareReference(message);}catch(e){this.referenceFailure(message,e);continue;}
+        if(this.shouldClassifyIntent(message))continue;
         const operation=this.progress.receive(message);
         if(message.kind==='video'){
           this.mergeEarlierAttachmentCaption(message);
@@ -288,12 +289,42 @@ export class BridgeEngine {
     const patch=name==='model'?{model:arg,reasoningEffort:''}:name==='effort'?{reasoningEffort:arg}:name==='fast'?{fastMode:onOff(arg)}:name==='density'?{visualFps:Number(arg)}:name==='routing'?{autoRoute:onOff(arg)}:name==='budget'?{contextBudget:Number(arg)}:null;
     if(!patch)throw new Error('命令格式不正确，发送 /帮助 查看');await this.preferences.update(patch);return '设置已保存，从下一次调用起生效。\n'+this.preferences.describe();
   }
+  shouldClassifyIntent(message){
+    return !!this.conversations?.lightCall&&message.kind==='text'&&!parseCommand(message.text)&&!message.replyTo&&!this.progress.get(message.id);
+  }
+  async classifyIntent(message){
+    const text=String(message.text||'').trim();
+    if(/^(你好|您好|嗨|哈喽|早上好|晚上好|谢谢你?|多谢|在吗)[呀啊嘛！!？?。]*$/.test(text)){
+      const answer=/^(谢谢|多谢)/.test(text)?'不客气！':text.startsWith('在吗')?'在的。':'你好！';
+      return {intent:'chat',answer};
+    }
+    if(/^(?:请问[，,\s]*)?(?:(?:你|现在|当前|这个|本轮|个人\s*Agent)[\s，,]*)*(?:用的?是|使用的?是|用的|使用|是)?(?:哪个|什么|哪款|哪一个)?模型(?:啊|呀|呢)?[？?。！!]*$/i.test(text)){
+      const settings=await this.preferences.agentWork();
+      return {intent:'chat',answer:'当前个人 Agent 配置的模型是 '+settings.model+'。'};
+    }
+    const outputSchema={type:'object',properties:{intent:{type:'string',enum:['chat','task']},answer:{type:'string'}},required:['intent','answer'],additionalProperties:false};
+    const recent=this.store.db.prepare(`SELECT json_extract(m.body,'$.text') AS question,m.result AS answer
+      FROM messages m WHERE m.peer=? AND m.status='done' AND m.created>?
+      AND EXISTS(SELECT 1 FROM outbox o WHERE o.dedupe='ordinary-chat:'||m.id||':0' AND o.status='sent'
+        AND json_extract(o.payload,'$.totalSegments')=1)
+      ORDER BY m.created DESC LIMIT 3`).all(message.peer,Date.now()-30*60000).reverse();
+    const history=recent.map(row=>({question:row.question?.slice(0,400),answer:row.answer?.slice(0,600)}));
+    const result=await this.conversations.lightCall('intent',{history,message:text},outputSchema);
+    const decision=JSON.parse(result.text);
+    if(decision.intent!=='task'&&(decision.intent!=='chat'||typeof decision.answer!=='string'||!decision.answer.trim()))throw new Error('消息意图暂未确认');
+    return decision;
+  }
   async processNext() {
     if(!this.store.config.enabled||this.chats&&!this.chats.agentEnabled())return;
     // Approval replies must be handled while the model is paused awaiting approval.
     const peer=this.store.config.owner?.chatKey||'';
     const urgent=this.store.db.prepare("SELECT * FROM messages WHERE status='new' AND (?='' OR peer=?) AND kind='text' AND trim(json_extract(body,'$.text')) LIKE '/中断%' ORDER BY created LIMIT 20").all(peer,peer);for(const row of urgent)if(parseCommand(JSON.parse(row.body).text)?.name==='interrupt'&&this.handleControl(JSON.parse(row.body)))return;
     const pending=this.store.pendingMessages(peer);
+    if(this.intentRetries?.size){
+      for(const id of this.intentRetries.keys()){
+        if(!pending.some(row=>row.id===id))this.intentRetries.delete(id);
+      }
+    }
     for(const row of pending)if(this.handleControl(JSON.parse(row.body)))return;
     if(this.busy||this.picking)return;
     this.picking=true;
@@ -302,6 +333,32 @@ export class BridgeEngine {
       let row,operationId;
       for(const candidate of this.store.pendingMessages(peer)){
         const m=JSON.parse(candidate.body);if((m.attachmentWaitUntil||m.attachmentTextWaitUntil)>Date.now())continue;try{this.prepareReference(m);}catch(e){this.referenceFailure(m,e);continue;}
+        if(this.shouldClassifyIntent(m)){
+          this.intentRetries??=new Map();
+          const retry=this.intentRetries.get(m.id);
+          if(retry?.until>Date.now())continue;
+          let decision;
+          this.classifying=true;
+          try{decision=await this.classifyIntent(m);}catch{
+            const attempts=(retry?.attempts||0)+1;
+            this.intentRetries.set(m.id,{attempts,until:Date.now()+Math.min(120000,15000*2**(attempts-1))});
+            if(!retry)this.store.event('消息分类暂不可用，已保留原文并安排重试','attention');
+            continue;
+          }finally{this.classifying=false;}
+          this.intentRetries.delete(m.id);
+          if(this.stopping||!this.store.config.enabled||this.store.config.owner?.chatKey!==m.peer||
+             this.chats&&!this.chats.agentEnabled()||this.interrupts.record(m.id)||
+             this.store.db.prepare('SELECT status FROM messages WHERE id=?').get(m.id)?.status!=='new')continue;
+          if(decision.intent==='chat'){
+            this.store.db.exec('BEGIN IMMEDIATE');
+            try{
+              this.reply(decision.answer,{dedupe:'ordinary-chat:'+m.id});
+              this.store.messageStatus(m.id,'done',decision.answer);
+              this.store.db.exec('COMMIT');
+            }catch(error){this.store.db.exec('ROLLBACK');throw error;}
+            return;
+          }
+        }
         candidate.body=JSON.stringify(m);const triage=await this.interrupts.run(m.id,()=>this.progress.triage(m)).catch(e=>{if(e.code!=='TASK_INTERRUPTED')throw e;return null;});if(!triage||triage.relation==='duplicate')continue;
         if(!this.progress.canRun(triage.operationId)||!this.progress.mayAttempt({id:'message:'+candidate.id}))continue;
         row=candidate;operationId=triage.operationId;break;
@@ -627,10 +684,10 @@ export class BridgeEngine {
         if(!peer){this.store.delivery(candidate.id,'superseded','普通聊天配置已变更，旧回复不再发送');continue;}
         if(peer.deliveryPaused){this.store.delivery(candidate.id,'held','本群自动回复已暂停，保留原文');continue;}
       }else if(candidate.peer===this.store.config.owner?.chatKey&&(!this.chats||this.chats.agentEnabled()))peer=this.store.config.owner;
-      const reactionRetry=candidate.kind==='progress_reaction'&&(p.reactionAttempt?.attempts||0)>0;
-      const chosenRetry=out?.kind==='progress_reaction'&&(payload?.reactionAttempt?.attempts||0)>0;
-      if(peer&&(!out||(!reactionRetry&&chosenRetry)||(
-        reactionRetry===chosenRetry&&(this.deliveryTurns.get(candidate.peer)||0)<(this.deliveryTurns.get(out.peer)||0)
+      const retry=p.reactionAttempt?.attempts>0||p.deliveryRetry?.missingCount>0;
+      const chosenRetry=payload?.reactionAttempt?.attempts>0||payload?.deliveryRetry?.missingCount>0;
+      if(peer&&(!out||(!retry&&chosenRetry)||(
+        retry===chosenRetry&&(this.deliveryTurns.get(candidate.peer)||0)<(this.deliveryTurns.get(out.peer)||0)
       ))){
         out=candidate;target=peer;payload=p;
       }
@@ -665,7 +722,13 @@ export class BridgeEngine {
           return operationContext.run({...parent,signal,delivery:attempt,guard:()=>{
             parent?.guard?.();
             if(this.store.db.prepare('SELECT status FROM outbox WHERE id=?').get(out.id)?.status!=='sending')throw Object.assign(new Error('此回复已停止发送'),{code:'DELIVERY_CANCELLED',notSubmitted:!attempt.submitted});
-          }},()=>{checkWork();return this.adapter.send(target,out.body,{plainText:payload.plainText===true,...(payload.replyToMessageId?{replyToMessageId:payload.replyToMessageId,replyToSenderUid:payload.chatbot?JSON.parse(this.store.db.prepare('SELECT body FROM bot_messages WHERE id=?').get(payload.botId)?.body||'{}').sender||'':''}:{})});});
+          }},()=>{checkWork();
+            if(payload.groupRecommendation){
+              const video=payload.videoId||out.body.match(/https:\/\/www\.douyin\.com\/video\/(\d{12,24})$/)?.[1];
+              if(!this.adapter.shareVideo||!/^\d{12,24}$/.test(video))throw Error('原生转发不可用，未发送链接');
+              return this.adapter.shareVideo(target,video);
+            }
+            return this.adapter.send(target,out.body,{plainText:payload.plainText===true,...(payload.replyToMessageId?{replyToMessageId:payload.replyToMessageId,replyToSenderUid:payload.chatbot?JSON.parse(this.store.db.prepare('SELECT body FROM bot_messages WHERE id=?').get(payload.botId)?.body||'{}').sender||'':''}:{})});});
         };
         if(payload.chatbot)textReceipt=await this.chats.delivery(payload,out.peer,send);
         else textReceipt=await this.interrupts.run(payload.operationId,send);
@@ -690,11 +753,21 @@ export class BridgeEngine {
         return;
       }
       if(!e.uncertain&&e.code==='CHAT_ACCOUNT_INACTIVE'&&e.notSubmitted){this.store.delivery(out.id,'pending',e.message);return;}let status=e.uncertain||this.store.db.prepare('SELECT status FROM outbox WHERE id=?').get(out.id)?.status==='uncertain'?'uncertain':(e.code==='CHAT_DELIVERY_PAUSED'||e.code==='OWNED_DRAFT_EXHAUSTED'||e.code==='OWNED_DRAFT_CLEAR_FAILED')?'held':e.code==='CHAT_DISABLED'||this.interrupts.record(JSON.parse(out.payload||'{}').operationId)?'superseded':out.kind==='progress_reaction'?'unavailable':'pending';if(out.kind==='progress_reaction'){const p=JSON.parse(out.payload||'{}'),attempts=(p.reactionAttempt?.attempts||0)+1;this.store.mergeOutboxPayload(out.id,{reactionAttempt:{state:e.uncertain?'uncertain':e.notSubmitted?'not_submitted':'unavailable',attempts,code:e.code||'UNAVAILABLE'}});if(!e.uncertain&&e.notSubmitted&&e.retryable&&attempts<3)status='pending';}
+      if(status==='pending'&&attempt.submitted)status='uncertain';
+      if(payload.groupRecommendation&&status==='pending')status='unavailable';
       let retryAfter;
       if(status==='pending'&&out.kind==='text'){
         const failures=Math.min(6,(payload.deliveryRetry?.failures||0)+1);
         retryAfter=10000*2**(failures-1);
-        this.store.mergeOutboxPayload(out.id,{deliveryRetry:{failures}});
+        const missingQuote=e.code==='QUOTE_SOURCE_MISSING'&&e.notSubmitted;
+        const missingCount=missingQuote?(payload.deliveryRetry?.missingCount||0)+1:0;
+        this.store.mergeOutboxPayload(out.id,{deliveryRetry:{failures,missingCount}});
+        if(missingCount>=3){
+          this.store.delivery(out.id,'held','多次未找到原消息，已暂停。请在原聊天中定位消息后重试，或停止这条回复。');
+          this.store.holdFollowingSegments();
+          this.chats?.reconcile?.();
+          return;
+        }
         if(!attempt.submitted&&['OWNED_DRAFT_WAIT','OWNED_DRAFT_CHANGED'].includes(e.code))retryAfter=Math.max(500,Math.min(15000,e.retryAfter||15000));
       }
       this.store.delivery(out.id,status,e.message,retryAfter);

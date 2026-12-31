@@ -39,6 +39,13 @@ export class Store {
     this.db.exec(`UPDATE messages SET status='uncertain' WHERE status='processing';
       UPDATE tasks SET status='uncertain' WHERE status='running';
       UPDATE outbox SET status='uncertain' WHERE status='sending';`);
+    // Older versions retried missing quote sources indefinitely, even weeks later.
+    this.db.exec(`UPDATE outbox SET status='held', next_attempt=0,
+      error='多次未找到原消息，已暂停。请在原聊天中定位消息后重试，或停止这条回复。'
+      WHERE kind='text' AND status='pending' AND error='原消息暂不在可读取的历史中，未发送无引用回复'
+      AND json_extract(payload,'$.chatbot')=1 AND json_extract(payload,'$.deliveryRetry.failures')>=3
+      AND json_extract(payload,'$.deliveryAttempt.submitted')=0`);
+    this.holdFollowingSegments();
     const file = join(root, 'config.json');
     const stored=this.db.prepare("SELECT value FROM app_settings WHERE key='config'").get();let saved;
     if(stored){saved=JSON.parse(stored.value);if(!saved||typeof saved!=='object'||Array.isArray(saved))throw new Error('已保存的配置无效，已停止启动以保留现场。');if(existsSync(file))try{JSON.parse(readFileSync(file,'utf8'));}catch{this.recovery='配置文件损坏，已从数据库恢复完整设置';}}
@@ -74,6 +81,15 @@ export class Store {
       .run(message.id,message.peer,message.kind,JSON.stringify(message),'new','',Date.now()).changes > 0;
   }
   messageStatus(id,status,result='') { this.db.prepare('UPDATE messages SET status=?,result=? WHERE id=?').run(status,result,id); }
+  holdFollowingSegments(){
+    this.db.exec(`UPDATE outbox AS later SET status='held', next_attempt=0,
+      error='前一段回复已暂停，请在原聊天中整组核对。'
+      WHERE later.kind='text' AND later.status='pending' AND EXISTS (
+        SELECT 1 FROM outbox prior WHERE prior.peer=later.peer AND prior.kind='text'
+        AND prior.status='held' AND prior.error LIKE '多次未找到原消息%'
+        AND json_extract(prior.payload,'$.group')=json_extract(later.payload,'$.group')
+        AND json_extract(prior.payload,'$.segment')<json_extract(later.payload,'$.segment'))`);
+  }
   wasDeletedMessage(id){return !!id&&!!this.db.prepare('SELECT 1 FROM deleted_messages WHERE hash=?').get(createHash('sha256').update(String(id)).digest('hex'));}
   retainNumber(key,minimum=0){return Number(this.db.prepare("INSERT INTO app_settings VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=CAST(MAX(CAST(value AS INTEGER),CAST(excluded.value AS INTEGER)) AS TEXT) RETURNING value").get('sequence:'+key,String(minimum),Date.now()).value);}
   nextNumber(key,minimum=0){const next=this.retainNumber(key,minimum)+1;this.db.prepare('UPDATE app_settings SET value=?,updated=? WHERE key=?').run(String(next),Date.now(),'sequence:'+key);return next;}

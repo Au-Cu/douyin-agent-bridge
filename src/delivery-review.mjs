@@ -147,7 +147,10 @@ export class DeliveryReview{
   target(out){const p=data(out);if(p.chatbot)return this.chats.deliveryTarget(p,out.peer);const owner=this.store.config.owner;return owner?.chatKey===out.peer?owner:null;}
   isInactive(out){return !!data(out).chatbot&&!!this.chats.isInactive?.(out.peer);}
   rows(kind,id){
-    if(kind==='all')return this.unresolved();
+    if(kind==='all'){
+      const held=this.db.prepare("SELECT * FROM outbox WHERE status='held' AND kind='text' ORDER BY created DESC").all();
+      return [...this.unresolved(),...held.filter(row=>!this.isInactive(row))];
+    }
     let operationIds;
     if(kind==='chat'||kind==='chat_session'){
       const session=kind==='chat_session'&&this.chats.sessions?.get(id),peer=session?.peer||id;if((kind==='chat_session'&&!session)||!this.chats.get(peer))throw new Error('只能核实已配置的聊天');
@@ -167,7 +170,7 @@ export class DeliveryReview{
   }
   view(kind,id){return {kind,id,rows:this.rows(kind,id).map(o=>{
     const p=data(o),op=this.engine.progress.get(p.operationId),bot=p.botId&&this.db.prepare('SELECT body FROM bot_messages WHERE id=?').get(p.botId),original=bot||p.messageId&&this.db.prepare('SELECT body FROM messages WHERE peer=? AND (id=? OR id=?)').get(o.peer,p.messageId,o.peer+':'+p.messageId),m=original?JSON.parse(original.body):null;
-      return {id:o.id,isChat:!!p.chatbot,operationId:p.operationId,number:op?.number,title:op?.title||this.chats.get?.(o.peer)?.displayName||'历史回执（原会话已变更）',kind:o.kind,status:o.status,label:o.kind==='progress_reaction'?'表情：'+(stages[p.stage]||p.stage):p.notification?'文字通知':`文字回复：第 ${p.segment||1}/${p.totalSegments||1} 段`,body:o.kind==='text'?o.body:'原消息：'+(m?.text||m?.title||m?.awemeId||'请在抖音核对原消息'),error:o.error,created:o.created,lastCheck:p.deliveryRecheck||null,...recipientEvidence(p),canReportVisibility:o.kind==='text'&&p.chatbot&&this.chats.get(o.peer)?.type==='group'&&o.status==='sent',canResend:o.status==='uncertain'&&o.kind==='text'&&!!this.target(o)&&!this.target(o).deliveryPaused&&!p.contextReset&&p.recipientVisibility?.state!=='reported_invisible'&&!this.store.isArchived('task',p.operationId)&&!this.engine.interrupts.record(p.operationId)};
+      return {id:o.id,isChat:!!p.chatbot,operationId:p.operationId,number:op?.number,title:op?.title||this.chats.get?.(o.peer)?.displayName||'历史回执（原会话已变更）',kind:o.kind,status:o.status,label:p.groupRecommendation?'群视频卡片':o.kind==='progress_reaction'?'表情：'+(stages[p.stage]||p.stage):p.notification?'文字通知':`文字回复：第 ${p.segment||1}/${p.totalSegments||1} 段`,body:o.kind==='text'?o.body:'原消息：'+(m?.text||m?.title||m?.awemeId||'请在抖音核对原消息'),error:o.error,created:o.created,lastCheck:p.deliveryRecheck||null,...recipientEvidence(p),canReportVisibility:o.kind==='text'&&p.chatbot&&this.chats.get(o.peer)?.type==='group'&&o.status==='sent',canResend:!p.groupRecommendation&&o.status==='uncertain'&&o.kind==='text'&&!!this.target(o)&&!this.target(o).deliveryPaused&&!p.contextReset&&p.recipientVisibility?.state!=='reported_invisible'&&!this.store.isArchived('task',p.operationId)&&!this.engine.interrupts.record(p.operationId)};
   })};}
   sync(out){const p=data(out);if(p.operationId)this.engine.progress.sync(p.operationId);if(p.chatbot)this.chats.reconcile();}
   checkText(out,scan){
@@ -177,7 +180,7 @@ export class DeliveryReview{
     const known=this.db.prepare('SELECT platform_id FROM outgoing_message_links WHERE outbox_id=?').get(out.id),attempt=p.deliveryAttempt;
     if(!known&&!p.replyToMessageId&&!(attempt?.started&&attempt.ended>=attempt.started))return {verified:false,reason:'这条历史文字没有保存发送时间边界，无法自动排除同文消息，请人工确认。'};
     const start=attempt?.started||out.created,end=attempt?.ended||0;
-    const candidates=(scan.messages||[]).filter(m=>m.direction==='out'&&m.sender===scan.peer.selfUid&&m.created>=start-1500&&(!end||m.created<=end+1500)&&(!known||m.id===known.platform_id)&&(!p.replyToMessageId||m.replyTo?.messageId===p.replyToMessageId)&&matchesOutgoingText(m,out.body,{replyToMessageId:p.replyToMessageId,replyToSender:expectedSender}));
+    const candidates=(scan.messages||[]).filter(m=>m.direction==='out'&&m.sender===scan.peer.selfUid&&m.created>=start-1500&&(!end||m.created<=end+1500)&&(!known||m.id===known.platform_id)&&(!p.replyToMessageId||m.replyTo?.messageId===p.replyToMessageId)&&(p.groupRecommendation?p.videoId&&m.kind==='video'&&m.awemeId===p.videoId&&m.conversation===out.peer:matchesOutgoingText(m,out.body,{replyToMessageId:p.replyToMessageId,replyToSender:expectedSender})));
     if(candidates.length!==1)return {verified:false,reason:candidates.length?'找到多条匹配消息，无法唯一核实，未重发。':'当前可读历史中没有唯一匹配；这不能证明未送达，未重发。'};
     const collision=this.db.prepare('SELECT outbox_id FROM outgoing_message_links WHERE peer=? AND platform_id=?').get(out.peer,candidates[0].id);if(collision&&collision.outbox_id!==out.id)return {verified:false,reason:'匹配消息属于另一段回复，不能冒充本段送达。'};
     const current=this.db.prepare('SELECT status FROM outbox WHERE id=?').get(out.id);if(current?.status!=='uncertain')return {verified:false,reason:'回执状态已变化，请刷新后查看。'};
