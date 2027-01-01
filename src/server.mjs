@@ -461,7 +461,10 @@ if(!store.config.douyinRebindRequired&&(store.config.owner||chats.all().some(c=>
   await codexReady;if(closing||!store.config.resumeOnStartup)return;
   try{await engine.arm(true,{resumeSince:startupSince});log('已恢复保存的会话与监听，补收本次启动期间的消息；已有记录不会重复执行');}catch(e){log('绑定和资料已保留，等待恢复抖音会话：'+e.message,'attention');}
 }).catch(()=>log('抖音登录态和资料已保留，请打开抖音窗口检查平台登录状态','attention'));
+let nextStatusScan=0;
 const statusTimer=setInterval(()=>{
+  if(!waitingForDouyinLogin&&adapter.status==='ready'&&Date.now()<nextStatusScan)return;
+  nextStatusScan=Date.now()+15000;
   if(!adapter.page||adapter.sending)return;
   adapter.scan().then(async scan=>{
     if(!waitingForDouyinLogin||!scan.loggedIn||changingDouyinMode)return;

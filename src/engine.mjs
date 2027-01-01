@@ -1,3 +1,4 @@
+import {inboxEvents} from './inbox-events.mjs';
 import {attachmentBatch,addAttachmentCaption,attachmentInstructions,bufferAttachmentCaption} from './attachment-batch.mjs';
 import { mkdir, readFile, appendFile } from 'node:fs/promises';
 import { readFileSync,existsSync } from 'node:fs';
@@ -781,11 +782,11 @@ export class BridgeEngine {
   }
   start(){
     const report=e=>this.store.event(e.message,'error');
-    this.inboxTimer=setInterval(()=>{
+    this.stopEvents=inboxEvents(()=>this.adapter.page,()=>{
       this.scan().catch(report);
       this.chats?.scan().catch(report);
-      this.deliver().catch(report);
-    },1000);
+    });
+    this.inboxTimer=setInterval(()=>this.deliver().catch(report),1000);
     this.timer=setInterval(()=>{
       this.chats?.process().catch(report);
       this.processNext().catch(report);
@@ -793,5 +794,5 @@ export class BridgeEngine {
     },3000);
     this.watchdog=setInterval(()=>{this.interrupts.reconcile();this.progress.inspect().catch(e=>this.store.event('独立进度检查暂不可用','attention'));this.reconcileTasks().catch(()=>this.store.event('原任务回合结果暂未核实，保留现场','attention'));},5000);
   }
-  stop(){this.stopping=true;clearInterval(this.inboxTimer);clearInterval(this.timer);clearInterval(this.watchdog);this.store.saveConfig({enabled:false});}
+  stop(){this.stopping=true;this.stopEvents?.();clearInterval(this.inboxTimer);clearInterval(this.timer);clearInterval(this.watchdog);this.store.saveConfig({enabled:false});}
 }
