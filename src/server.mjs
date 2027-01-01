@@ -1,3 +1,4 @@
+import {initAttention,attention,updateAttention} from './proactive.mjs';
 import {nativeTurnState} from './native-turn-state.mjs';
 import {queryAssistant} from './assistant-tools.mjs';
 import http from 'node:http';
@@ -110,6 +111,10 @@ async function readAlbum(item){
   try{const metadata=JSON.parse(await readFile(join(dirname(item.path),'metadata.json'),'utf8'));return metadata.kind==='album'?metadata:null;}catch{return null;}
 }
 const observedTurns=new Map();
+initAttention(store.db);
+function assistantRuntime(){
+ return {turns:observedTurns,service:'online',adapter:adapter.status,listening:!!store.config.enabled,authenticated:codex.authState?.status==='ready',shared:!!desktopCodex.ready,visibleGroups:new Set(chats.list().map(c=>c.chatKey))};
+}
 let syncing=false,turnCursor=0;
 async function syncNativeTurns(){
   if(syncing||closing||!personalLocalCodex.ready)return;
@@ -147,8 +152,8 @@ const server=http.createServer(async(req,res)=>{
       if(req.headers.origin&&req.headers.origin!==origin)return json(res,{error:'来源校验失败'},403);
       if(req.method==='GET'&&path==='/api/instance')return json(res,{app:'douyin-codex-bridge',version:JSON.parse(await readFile(join(project,'package.json'),'utf8')).version,projectRoot:project,dataRoot,port});
       if(req.method==='GET'&&path==='/api/assistant'){
-        const runtime={turns:observedTurns,service:'online',adapter:adapter.status,listening:!!store.config.enabled,authenticated:codex.authState?.status==='ready',shared:!!desktopCodex.ready};
-        if(url.searchParams.get('tool')==='groups')runtime.visibleGroups=new Set(chats.list().map(c=>c.chatKey));
+        const runtime=assistantRuntime();
+        if(url.searchParams.get('tool')==='attention')return json(res,attention(store.db,runtime));
         return json(res,queryAssistant(store.db,dataRoot,url.searchParams.get('tool'),url.searchParams.get('q')||'',runtime));
       }
       if(req.method==='GET'&&path==='/api/state'){
@@ -221,6 +226,7 @@ const server=http.createServer(async(req,res)=>{
       }
       if(req.method!=='POST')return json(res,{error:'未找到接口'},404);
       const body=await jsonBody(req);
+      if(path==='/api/attention')return json(res,updateAttention(store,assistantRuntime(),body));
       if(path==='/api/code-sandbox/check')return json(res,await codeSandbox.check());
       if(path==='/api/desktop/open'){
         if(body.confirm!==true)throw Error('请在控制台确认打开桌面应用');

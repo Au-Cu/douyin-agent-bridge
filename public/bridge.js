@@ -1,5 +1,6 @@
 const $=s=>document.querySelector(s);
 const pages={
+ attention:['主动提醒','按重要程度排列。标为已读不会提交任务、重发消息或确认验收。','','#health','运行维护'],
  inbox:['收件箱','查看本机处理进度。个人任务请在原生界面继续。','','#unsent','核实回复'],
  unsent:['回复核实','结果不明时，先核对原聊天。表情和文字分别记录。','','/?ui=modern&review=all#workbench','人工核实'],
  videos:['视频','按标题、口播、摘要或视频编号搜索。','搜索已学视频','/?ui=modern#library','全部资料'],
@@ -50,6 +51,45 @@ async function render(reset=false){
  const data=await res.json();if(id!==revision)return;
  if(!res.ok)throw Error(data.error);
  $('#result').replaceChildren();
+ if(tool==='attention'){
+   function button(el,title,body){
+     const b=document.createElement('button');b.textContent=title;el.append(b);
+     b.onclick=async()=>{
+       b.disabled=true;
+       try{
+         const r=await fetch('/api/attention',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+         if(!r.ok)throw Error('操作未确认，请刷新检查');
+         if(location.hash==='#attention')await render();
+       }catch(e){b.textContent=e.message;}
+     };
+   }
+   const unread=data.items.filter(i=>!i.read);
+   const info=card(unread.length+' 条未读 · '+(data.enabled?'允许 Dot 巡检':'Dot 巡检已暂停'),'开关控制本机增量查询与选题建议。定时任务请在 Dot 中管理。');
+   button(info,data.enabled?'暂停巡检':'允许巡检',{action:'toggle',enabled:!data.enabled});
+   if(data.enabled&&data.topics.length){
+     const group=card('公开选题 · 全局偏好','只调整已有推荐的选题，24 小时后失效。不会立即发送。');
+     for(const topic of data.topics){
+       const line=document.createElement('div');
+       const suggestion=data.advice.find(x=>x.topic===topic);
+       const choice=suggestion?.choice;
+       line.textContent=topic+' · '+({prefer:'优先',skip:'跳过'}[choice]||'常规');
+       if(suggestion?.video){
+         const link=document.createElement('a');
+         link.href='https://www.douyin.com/video/'+suggestion.video;
+         link.textContent=' 查看候选视频';link.target='_blank';link.rel='noopener noreferrer';line.append(link);
+       }
+       group.append(line);
+       for(const [key,text] of [['prefer','优先'],['skip','跳过'],['normal','恢复']])button(line,text,{action:'advice',topic,choice:key});
+     }
+   }
+   for(const item of [...unread,...data.items.filter(i=>i.read)]){
+     const links=item.videos?[...item.videos,...(item.related||[])].map((v,i)=>[(i<item.videos.length?'新笔记 ':'往期 ')+(i+1),'#note/'+v]):
+       item.kind==='trend'?[['群聊管理','#trends']]:item.kind==='delivery'?[['核实回复','#unsent']]:item.number?[['查看任务','/?ui=modern#workbench']]:[['运行维护','#health']];
+     const el=card((item.read?'已读':['','优先处理','跟进','日报'][item.priority])+' · '+item.title,item.detail,links);
+     if(!item.read)button(el,'标为已读',{action:'ui',ids:[item.id]});
+   }
+   return;
+ }
  if(tool==='health'){
  card(data.listening?'已开启监听':'监听关闭','抖音连接 '+data.adapter+' · Codex '+(data.authenticated?'已认证':'待检查')+' · 共享连接'+(data.shared?'已建立':'未建立'),[['核对回执','#unsent']]);
  for(const w of data.writerWaits||[])card('任务 '+w.number+' · 尚未提交',w.paused?'会话写入受阻，已暂停。请在原会话核实后再决定是否继续。':'正在等待会话空闲，下次检查 '+new Date(w.next_attempt).toLocaleTimeString(),[['查看任务','/?ui=modern#workbench']]);
@@ -77,5 +117,5 @@ async function render(reset=false){
 $('form').onsubmit=e=>{e.preventDefault();render()};
 window.onhashchange=()=>render(true);render(true);
 setInterval(()=>{
- if(!document.hidden&&['','#inbox','#health','#trends'].includes(location.hash)&&!$('#result').contains(document.activeElement)&&!window.getSelection()?.toString())render();
+ if(!document.hidden&&['','#inbox','#health','#trends','#attention'].includes(location.hash)&&!$('#result').contains(document.activeElement)&&!window.getSelection()?.toString())render();
 },30000);

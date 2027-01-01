@@ -1,5 +1,8 @@
 const DAY = 86400000;
 const subjects = {
+  '人工智能与 Agent': /人工智能|智能体|大模型|生成式AI|\b(?:ai|agent|llm|gpt|codex)\b/i,
+  '金融市场与资产配置': /金融|资产配置|股票|债券|基金|ETF/i,
+  '量化与机器学习': /量化|机器学习|深度学习|回测|因子投资/,
   '界面与交互设计': /交互设计|界面设计|用户体验|UI设计|UX设计/i,
   '摄影': /摄影|相机|镜头评测/,
   '美食烹饪': /美食|菜谱|烹饪|下厨/,
@@ -18,6 +21,8 @@ export class GroupInterests {
   constructor(store) {
     this.db = store.db;
     this.db.exec(`
+      CREATE TABLE IF NOT EXISTS topic_candidate(topic TEXT PRIMARY KEY,video TEXT,expires INTEGER);
+      CREATE TABLE IF NOT EXISTS topic_advice(topic TEXT PRIMARY KEY,choice TEXT,expires INTEGER);
       CREATE TABLE IF NOT EXISTS group_interest_samples (
         account TEXT, peer TEXT, member TEXT, video TEXT, topic TEXT, observed INTEGER,
         PRIMARY KEY(account,peer,member,video,topic));
@@ -52,13 +57,21 @@ export class GroupInterests {
     const prior = this.db.prepare('SELECT attempted FROM group_interest_runs WHERE account=? AND peer=?').get(selfUid,chatKey);
     if (prior && now - prior.attempted < DAY) return;
     return this.db.prepare(`SELECT s.topic,COUNT(DISTINCT s.video) samples FROM group_interest_samples s
-      WHERE s.account=? AND s.peer=? AND s.observed>=?
+      LEFT JOIN topic_advice a ON a.topic=s.topic AND a.expires>?
+      WHERE s.account=? AND s.peer=? AND s.observed>=? AND COALESCE(a.choice,'normal')<>'skip'
       GROUP BY s.topic HAVING COUNT(DISTINCT s.video)>=2
-      ORDER BY COALESCE((SELECT MAX(shared) FROM group_interest_shares r
+      ORDER BY CASE WHEN a.choice='prefer' THEN 0 ELSE 1 END, COALESCE((SELECT MAX(shared) FROM group_interest_shares r
         WHERE r.account=s.account AND r.peer=s.peer AND r.topic=s.topic),0), samples DESC,s.topic
-      LIMIT 1`).get(selfUid,chatKey,Math.max(chat.videoRecommendationsSince, now-90*DAY))?.topic;
+      LIMIT 1`).get(now,selfUid,chatKey,Math.max(chat.videoRecommendationsSince, now-90*DAY))?.topic;
   }
 
+  candidate(topic,now=Date.now()){
+    const video=this.db.prepare('SELECT video FROM topic_candidate WHERE topic=? AND expires>?').get(topic,now)?.video;
+    return /^\d{12,24}$/.test(video)?video:null;
+  }
+  allowed(topic,now=Date.now()){
+    return !this.db.prepare("SELECT 1 FROM topic_advice WHERE topic=? AND choice='skip' AND expires>?").get(topic,now);
+  }
   reserve(chat, now = Date.now()) {
     this.db.prepare('INSERT OR REPLACE INTO group_interest_runs VALUES (?,?,?)').run(chat.selfUid,chat.chatKey,now);
   }

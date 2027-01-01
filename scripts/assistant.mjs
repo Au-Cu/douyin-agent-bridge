@@ -4,8 +4,9 @@ import {resolveDataRoot} from '../src/data-root.mjs';
 import {tools,queryAssistant} from '../src/assistant-tools.mjs';
 
 const [tool,...args]=process.argv.slice(2);
-if(tool!=='native'&&!tools.includes(tool)){
-  console.error('node scripts/assistant.mjs '+[...tools,'native'].join('|')+' [关键词或编号]');
+const proactive=['pulse','reported','advice'].includes(tool);
+if(!proactive&&tool!=='native'&&!tools.includes(tool)){
+  console.error('node scripts/assistant.mjs '+[...tools,'native','pulse','reported','advice'].join('|')+' [关键词或编号]');
   process.exit(2);
 }
 const root=resolveDataRoot();
@@ -19,6 +20,18 @@ async function status(db){
     if(!cookie?.startsWith('bridge_session='))return {service:'unknown'};
     const instance=await (await get('/api/instance',cookie)).json();
     if(instance.app!=='douyin-codex-bridge'||resolve(instance.dataRoot)!==resolve(root))return {service:'different instance'};
+    if(proactive){
+      if(tool==='pulse'){
+        const res=await get('/api/assistant?tool=attention',cookie);
+        if(!res.ok)throw Error();
+        const state=await res.json();
+        if(!state.enabled)return {live:{enabled:false}};
+        return {live:{...state,items:state.items.filter(i=>!i.reported).slice(0,60)}};
+      }
+      const body=tool==='reported'?{action:'dot',ids:args}:{action:'advice',choice:args[0],topic:args[1],video:args[2]};
+      const res=await fetch(base+'/api/attention',{method:'POST',headers:{cookie,origin:base,'content-type':'application/json'},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(5000)});
+      return {live:await res.json()};
+    }
     if(['inbox','projects','digest'].includes(tool)){
       const response=await get('/api/assistant?tool='+tool,cookie);
       if(response.ok)return {live:await response.json()};
@@ -30,7 +43,9 @@ async function status(db){
 let db;
 try{
   db=new DatabaseSync(join(root,'bridge.sqlite'),{readOnly:true,timeout:2500});
-  const runtime=['digest','health','inbox','projects'].includes(tool)?await status(db):{};
+  const runtime=proactive||['digest','health','inbox','projects'].includes(tool)?await status(db):{};
+  if(proactive&&!runtime.live)throw Error('无法核验本机助手，请检查服务与版本，未确认写入');
+  if(runtime.live?.error)throw Error(runtime.live.error);
   if(tool==='native'){
     const {CodexClient}=await import('../src/codex.mjs');
     const {nativeOverview}=await import('../src/native-overview.mjs');
