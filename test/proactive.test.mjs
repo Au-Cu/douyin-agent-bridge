@@ -45,6 +45,7 @@ test('topic advice only changes existing public topic ordering or veto, expires 
  assert.equal(interests.candidate(topic,now+86400000),null);
  update({action:'advice',choice:'skip',topic});
  assert.equal(interests.candidate(topic,now),null);
+ assert.throws(()=>update({action:'advice',source:'dot',choice:'prefer',topic}),/手动选择/);
  assert.equal(interests.nextTopic(chat,now),undefined);
  assert.equal(interests.nextTopic(chat,now+86400000),topic);
  runtime.visibleGroups.clear();assert.deepEqual(read().topics,[]);
@@ -58,4 +59,28 @@ test('research links older evidence and excludes archived notes',t=>{
  db.exec("INSERT INTO archive_records(kind,id,archived,changed) VALUES('knowledge','5',1,1)");
  const research=read().items.find(i=>i.kind==='research');
  assert.equal(research.videos.length,3);assert.deepEqual(research.related,['4']);
+});
+
+test('public candidate must independently match; changing or withdrawing advice cancels a search',async t=>{
+ const {Chats}=await import('../src/chats.mjs');
+ for(const scenario of ['different','no evidence','withdraw','pause','match']){
+   const {store,interests,update,now}=fixture(t);
+   const chat={enabled:true,revision:'v',mode:'chat',type:'group',chatKey:'a',selfUid:'1',videoRecommendations:true,videoRecommendationsSince:now-100};
+   store.saveConfig({enabled:true,chatWebSearch:true,aiChats:[chat]});
+   interests.observe(chat,[1,2].map(i=>({awemeId:'770000000000000'+i,sender:'2',conversation:'a',created:now,direction:'in',kind:'video',title:'量化研究'})),now);
+   const topic=interests.nextTopic(chat,now),video='7700000000000009';
+   update({action:'advice',choice:'prefer',topic,video});
+   const sent=[];store.enqueueReply=(...args)=>sent.push(args);
+   const ctx=Object.assign(Object.create(Chats.prototype),{store,interests,get:()=>chat,controller:()=>new AbortController(),preferences:{chatWork:async()=>({})},
+     sandbox:{reply:async input=>{
+       assert.deepEqual(Object.keys(input).sort(),['task','topic']);
+       assert.ok(input.task.includes(video));
+       if(scenario==='withdraw')update({action:'advice',choice:'skip',topic});
+       if(scenario==='pause')update({action:'toggle',enabled:false});
+       return {text:'https://www.douyin.com/video/'+(scenario==='different'?'7700000000000008':video),usedWebSearch:scenario!=='no evidence'};
+     }}});
+   await ctx.recommend(chat);
+   await ctx.recommend(chat);
+   assert.equal(sent.length,scenario==='match'?1:0,scenario);
+ }
 });

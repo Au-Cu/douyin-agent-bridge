@@ -28,7 +28,7 @@ async function status(db){
         if(!state.enabled)return {live:{enabled:false}};
         return {live:{...state,items:state.items.filter(i=>!i.reported).slice(0,60)}};
       }
-      const body=tool==='reported'?{action:'dot',ids:args}:{action:'advice',choice:args[0],topic:args[1],video:args[2]};
+      const body=tool==='reported'?{action:'dot',ids:args}:{action:'advice',source:'dot',choice:args[0],topic:args[1],video:args[2]};
       const res=await fetch(base+'/api/attention',{method:'POST',headers:{cookie,origin:base,'content-type':'application/json'},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(5000)});
       return {live:await res.json()};
     }

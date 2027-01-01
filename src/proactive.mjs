@@ -11,7 +11,7 @@ export const tracks=[
 ];
 export function initAttention(db){
  new GroupInterests({db});
- db.exec(`CREATE TABLE IF NOT EXISTS attention_seen(scope TEXT,id TEXT,at INTEGER,PRIMARY KEY(scope,id));`);
+ db.exec(`CREATE TABLE IF NOT EXISTS topic_manual(topic TEXT PRIMARY KEY,expires INTEGER); CREATE TABLE IF NOT EXISTS attention_seen(scope TEXT,id TEXT,at INTEGER,PRIMARY KEY(scope,id));`);
 }
 export function attention(db,runtime,now=Date.now()){
  const rows=(sql,...args)=>db.prepare(sql).all(...args);
@@ -47,7 +47,7 @@ export function attention(db,runtime,now=Date.now()){
    add(2,'review','任务 '+t.number+' · 验收状态未知',t.alias+' · 请核对执行结果和测试证据',t.id,{number:t.number});
  for(const r of rows(`SELECT kind,status,count(*) n,max(created) latest FROM outbox
  WHERE status IN ('held','uncertain') OR (status IN ('pending','sending') AND created<=?) GROUP BY kind,status`,now-hour/4))
-   add(r.status==='uncertain'?1:2,'delivery','投递待核对',r.kind+' · '+r.status+' · '+r.n+' 条，先查原聊天',[r.kind,r.status,r.latest,r.n]);
+   add(r.status==='uncertain'?1:2,'delivery','投递待核对',({text:'文字',progress_reaction:'进度表情',video_ack:'视频回执'}[r.kind]||'其他回执')+' · '+({pending:'等待发送',sending:'发送中',held:'已暂存',uncertain:'结果未知'}[r.status]||'待核实')+' · '+r.n+' 条，先查原聊天',[r.kind,r.status,r.latest,r.n]);
  const errors=db.prepare("SELECT count(*) n,max(id) last FROM events WHERE created>=? AND level='error'").get(now-day);
  if(errors.n)add(errors.n>=3?1:2,'errors','最近一天运行错误',errors.n+' 条，请检查运行日志',errors.last);
  const library=rows(`SELECT k.id,k.title,k.created,substr(k.summary,1,400) summary FROM knowledge k
@@ -59,7 +59,7 @@ export function attention(db,runtime,now=Date.now()){
    const fresh=all.filter(v=>v.created>=now-7*day);
    if(!fresh.length)continue;
    const related=all.slice(fresh.length,fresh.length+4);
-   add(fresh.length>=3?2:3,'research',topic,'近七天 '+fresh.length+' 条，关联往期 '+related.length+' 条。比较重复观点、分歧和应用条件',fresh.map(v=>v.id),{videos:fresh.slice(0,6).map(v=>v.id),related:related.map(v=>v.id)});
+   add(fresh.length>=3?2:3,'research',topic,'近七天 '+fresh.length+' 条，关联往期 '+related.length+' 条。比较重复观点、分歧和应用条件',[topic,fresh.map(v=>v.id)],{videos:fresh.slice(0,6).map(v=>v.id),related:related.map(v=>v.id)});
  }
  const topics=new Set();
  for(const [i,c] of (config.aiChats||[]).entries()){
@@ -78,12 +78,14 @@ export function updateAttention(store,runtime,body,now=Date.now()){
  const db=store.db;
  if(body.action==='toggle'&&typeof body.enabled==='boolean'){
    store.saveConfig({dotWatch:body.enabled});
-   if(!body.enabled)db.exec('DELETE FROM topic_advice; DELETE FROM topic_candidate');
+   if(!body.enabled)db.exec('DELETE FROM topic_advice; DELETE FROM topic_candidate; DELETE FROM topic_manual');
    return {enabled:body.enabled};
  }
  const state=attention(db,runtime,now);
  if(body.action==='advice'&&state.enabled&&state.topics.includes(body.topic)&&['prefer','skip','normal'].includes(body.choice)){
+   if(body.source==='dot'&&db.prepare("SELECT 1 FROM topic_manual WHERE topic=? AND expires>?").get(body.topic,now))throw Error('该主题已由本人设置，保留手动选择');
    if(body.video!==undefined&&(!/^\d{12,24}$/.test(body.video)||typeof body.video!=='string'||body.choice!=='prefer'))throw Error('候选视频编号无效');
+   if(body.source!=='dot')db.prepare('INSERT OR REPLACE INTO topic_manual VALUES(?,?)').run(body.topic,now+day);
    db.prepare('DELETE FROM topic_candidate WHERE topic=?').run(body.topic);
    if(body.video)db.prepare('INSERT OR REPLACE INTO topic_candidate VALUES(?,?,?)').run(body.topic,body.video,now+day);
    db.prepare('INSERT OR REPLACE INTO topic_advice VALUES (?,?,?)').run(body.topic,body.choice,now+day);
