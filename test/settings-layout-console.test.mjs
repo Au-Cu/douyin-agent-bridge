@@ -25,11 +25,21 @@ test('both styles keep model, backend and video save scopes separate and preserv
     assert.equal(calls.filter(c=>c.path==='preferences').length,0);await save(page,'savePreferences');assert.deepEqual(calls.find(c=>c.path==='preferences').body,{model:'gpt-6-astra',reasoningEffort:'max',fastMode:true,autoRoute:false,contextBudget:65000});
     const targets=structuredClone(state.config.targets);await expanded(page,'modelPanel');await page.locator('#maxMinutes').fill('7');await page.locator('#visualFps').selectOption('2');await save(page,'saveConfig');
     assert.deepEqual(calls.find(c=>c.path==='video-preferences').body,{maxVideoSeconds:420,visualFps:2,ackMode:'auto'});assert.equal(calls.filter(c=>c.path==='config'||c.path==='targets').length,0);assert.deepEqual(state.config.targets,targets);assert.equal(state.config.model,'gpt-6-astra');assert.equal(state.config.contextBudget,65000);
-    if(layout==='modern')await page.evaluate(()=>location.hash='settings/chat-defaults');await expanded(page,'chatsPanel');
+    if(layout==='modern'){
+      // Navigation opens the panel on the next animation frame. Clicking its summary can close it again.
+      await page.evaluate(()=>location.hash='settings/chat-defaults');
+      await page.locator('#chatsPanel[open]').waitFor({state:'visible'});
+    }else await expanded(page,'chatsPanel');
+
     await page.locator('#chatHarness').selectOption('dsh');await page.waitForFunction(()=>!document.querySelector('#chatHarness').disabled);assert.deepEqual(calls.find(c=>c.path==='chat-harness').body,{harness:'dsh'});
     await page.locator('#chatModel').selectOption('gpt-6-luna');await page.locator('#chatEffort').selectOption('medium');await page.locator('#chatFast').uncheck();await page.locator('#chatWeb').uncheck();await page.locator('#chatContextBudget').fill('24000');
     assert.equal(calls.filter(c=>c.path==='chat-preferences').length,0);await save(page,'saveChatPreferences');assert.deepEqual(calls.find(c=>c.path==='chat-preferences').body,{model:'gpt-6-luna',reasoningEffort:'medium',fastMode:false,webSearch:false,codeSandbox:false,contextBudget:24000});assert.equal(state.config.chatContextBudget,24000);assert.equal(state.config.contextBudget,65000);
-    if(layout==='modern')await page.evaluate(()=>location.hash='settings/agent-defaults');await expanded(page,'modelPanel');await page.locator('#contextBudget').fill('66000');
+    if(layout==='modern'){
+      // Navigation opens the panel on the next animation frame. Clicking its summary can close it again.
+      await page.evaluate(()=>location.hash='settings/agent-defaults');
+      await page.locator('#modelPanel[open]').waitFor({state:'visible'});
+    }else await expanded(page,'modelPanel');
+    await page.locator('#contextBudget').fill('66000');
     await page.route('**/api/preferences',r=>r.fulfill({status:400,json:{error:'此模型组合暂不可用'}}));await save(page,'savePreferences');await page.locator('#agentPreferencesError').filter({hasText:'此模型组合暂不可用'}).waitFor();
     await page.mouse.move(0,0);await page.clock.fastForward(7100);assert.equal(await page.locator('#notice').isVisible(),false);assert.equal(await page.locator('#agentPreferencesError').isVisible(),true);assert.equal(await page.locator('#contextBudget').inputValue(),'66000');assert.equal(state.config.contextBudget,65000);assert.deepEqual(errors,[]);await page.close();
   }}finally{await browser.close();server.closeAllConnections();await new Promise(r=>server.close(r));}
