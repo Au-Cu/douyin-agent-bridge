@@ -34,8 +34,9 @@
 
 ## 最近版本有什么变化
 
-当前源码包含 [0.23 开发版的主动提醒](#主动提醒与-dot-协作023-开发版)。稳定安装请使用 Release 附件。
+当前源码包含 [0.23 主动提醒](#主动提醒与-dot-协作023)。稳定安装请使用 Release 附件。
 
+- [v0.23.0](https://github.com/Au-Cu/douyin-agent-bridge/releases/tag/v0.23.0)　主动提醒、历史知识关联、项目跟进和群聊选题建议。登录后默认进入新版工作台。
 - [v0.22.0](https://github.com/Au-Cu/douyin-agent-bridge/releases/tag/v0.22.0)　普通问答直接回复，明确需求再建任务。新增精简工作台和 Dot 本地技能。每日推荐改为全群累计同主题两条不同视频，使用原生视频卡片。修复 Windows 桌面更新后路径失效、空会话编号和旧引用反复重试。
 - [v0.21.0](https://github.com/Au-Cu/douyin-agent-bridge/releases/tag/v0.21.0)　支持 GPT-6.3 Astra 原生音视频理解，新增任务版控制台、历史搜索和群推荐，改进自动草稿恢复与表情回应。
 - [v0.20.0](https://github.com/Au-Cu/douyin-agent-bridge/releases/tag/v0.20.0)　按保存范围整理设置，集中显示需要人工核实的投递。
@@ -409,7 +410,7 @@ CI 分别在 Windows 和 Apple 芯片 Mac 上构建，并核对两份发布包�
 
 仓库源码采用 MIT；依赖、模型和视频工具保留各自许可，见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
-## 主动提醒与 Dot 协作（0.23 开发版）
+## 主动提醒与 Dot 协作（0.23）
 
 打开精简工作台的「主动提醒」查看待决定事项、30 分钟没有进度变化的任务、一天内多次失败、超过 15 分钟的投递积压和已完成但验收未知的项目。点击标为已读只影响面板，不会重试或确认收到。近七天的学习会按主题关联未归档的往期笔记。关键词分类只提供阅读线索。手动设置的主题偏好在 24 小时内优先于 Dot 的建议。
 

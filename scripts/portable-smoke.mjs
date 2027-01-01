@@ -58,7 +58,7 @@ try{
   assert.equal((await request('archive',{method:'POST',body:{kind:'need',id:need.id,archived:true}})).status,200);
   const browser=await chromium.launch({channel:process.env.BRIDGE_TEST_BROWSER||(process.platform==='win32'?'msedge':'chrome'),headless:true});
   try{
-    const page=await browser.newPage({viewport:{width:390,height:844}});await page.goto(url+'/bridge.html');
+    const page=await browser.newPage({viewport:{width:390,height:844}});await page.goto(url+'/');await page.getByText('完整控制台',{exact:false}).first().waitFor();await page.goto(url+'/bridge.html');
     for(const [hash,title] of Object.entries({inbox:'收件箱',videos:'视频',history:'知识库',trends:'群聊管理',health:'运行维护'})){
       await page.locator('nav a[href="#'+hash+'"]').click();
       await page.waitForFunction(t=>document.querySelector('h1').textContent===t&&document.querySelector('#result').textContent!=='正在读取…',title);
@@ -74,7 +74,7 @@ try{
     await page.unroute('**/api/archive');
     await page.goto(url+'/?ui=modern&review=all#workbench');
     await page.locator('#deliveryReviewDialog[open]').waitFor();
-    await page.goto(url+'/#workbench');
+    await page.goto(url+'/?ui=modern#workbench');
     await page.locator('.need-directory>summary').click();await page.locator('#needScope').selectOption('archived');
     await page.locator('[data-delete-kind="need"]').click();await page.locator('#deleteDialog').waitFor();assert.equal(await page.locator('#confirmDelete').isDisabled(),true);
     assert.ok((await page.locator('#deleteLabel').textContent()).includes('合成需求'));await page.locator('#cancelDelete').click();assert.equal((await (await request('needs?scope=archived')).json()).needs.length,1);
