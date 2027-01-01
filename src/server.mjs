@@ -101,7 +101,7 @@ function requireIdleBinding(owner){
   }
 }
 function returnToWorkbench(){
-  const url=origin+'/?ui=modern#workbench';
+  const url=origin+'/bridge.html';
   const child=process.platform==='darwin'?spawn('/usr/bin/open',['-a','Safari',url],{stdio:'ignore'}):spawn('explorer.exe',[url],{stdio:'ignore',windowsHide:true});
   child.on('error',()=>log('抖音已登录，请手动返回工作台','attention'));
 }
@@ -443,7 +443,7 @@ const server=http.createServer(async(req,res)=>{
       return json(res,{error:'未找到接口'},404);
     }
     if(req.method!=='GET')return json(res,{error:'不支持的方法'},405);
-    const assets={'/bridge.html':'bridge.html','/bridge.js':'bridge.js','/bridge.css':'bridge.css','/':'index.html','/classic.html':'classic.html','/focus.html':'focus.html','/focus.js':'focus.js','/focus.css':'focus.css','/app.js':'app.js','/style.css':'style.css','/classic.css':'classic.css','/dom.js':'dom.js','/views.js':'views.js','/ui-layout.js':'ui-layout.js','/group-settings.js':'group-settings.js'};if(!assets[path])return json(res,{error:'页面不存在'},404);
+    const assets={'/bridge.html':'bridge.html','/bridge.js':'bridge.js','/bridge.css':'bridge.css','/':url.search?'index.html':'bridge.html','/classic.html':'classic.html','/focus.html':'focus.html','/focus.js':'focus.js','/focus.css':'focus.css','/app.js':'app.js','/style.css':'style.css','/classic.css':'classic.css','/dom.js':'dom.js','/views.js':'views.js','/ui-layout.js':'ui-layout.js','/group-settings.js':'group-settings.js'};if(!assets[path])return json(res,{error:'页面不存在'},404);
     const types={'.html':'text/html','.js':'text/javascript','.css':'text/css'};
     res.writeHead(200,{'Content-Type':types[extname(assets[path])]+'; charset=utf-8','Set-Cookie':`bridge_session=${token}; HttpOnly; SameSite=Strict; Path=/`,'Cache-Control':'no-store','Content-Security-Policy':"default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; frame-ancestors 'none'",'X-Content-Type-Options':'nosniff'});
     res.end(await readFile(join(project,'public',assets[path])));
